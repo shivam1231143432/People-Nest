@@ -1,0 +1,6 @@
+{
+  "name": "PeopleNest",
+  "description": "Enterprise Human Resource Management System for workforce operations, attendance, leave, payroll, performance, and analytics.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

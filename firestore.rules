@@ -1,0 +1,2611 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Security Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrapOwner() {
+      return isSignedIn() && request.auth.token.email == 'shivamsingh64616161@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAdminOrOwner() {
+      return isAdmin() || isBootstrapOwner();
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function userCompany() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId;
+    }
+
+    function isHRAdmin() {
+      return isSignedIn() && (
+        isAdminOrOwner() ||
+        (userDocExists() && userRole() in ['SUPER_ADMIN', 'HR_ADMIN'])
+      );
+    }
+
+    function isSameCompany(companyId) {
+      return isSignedIn() && (
+        isAdminOrOwner() ||
+        (userDocExists() && userCompany() == companyId)
+      );
+    }
+
+    function isBoundedUidList(arr) {
+      return arr is list && arr.size() <= 10 && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isTime24h(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isEmptyOrTime24h(val) {
+      return val is string && (val == '' || (val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$')));
+    }
+
+    function isIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isMonthKey(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAdminRegistry(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'companyId', 'companyOwnerUid', 'role', 'department', 'jobTitle', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoUrl', 'companyId', 'companyOwnerUid', 'role', 'department', 'jobTitle', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && isValidId(data.companyId)
+        && isValidId(data.companyOwnerUid)
+        && data.role in ['SUPER_ADMIN', 'HR_ADMIN', 'MANAGER', 'EMPLOYEE']
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 80
+        && data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 80
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'address', 'emergencyContact', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleDefinition(data, roleId) {
+      return data.keys().hasAll(['id', 'label', 'description', 'permissions', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'description', 'permissions', 'updatedBy', 'updatedAt'])
+        && data.id == roleId
+        && data.id in ['SUPER_ADMIN', 'HR_ADMIN', 'MANAGER', 'EMPLOYEE']
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 60
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 240
+        && data.permissions is list && data.permissions.size() <= 25
+        && (data.permissions.size() == 0 || (data.permissions[0] is string && data.permissions[0].size() <= 80))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompany(data, companyId) {
+      return data.keys().hasAll([
+          'id', 'name', 'address', 'workingDays', 'officeStartTime', 'officeEndTime', 'overtimeMultiplier', 'payrollCurrency', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'address', 'workingDays', 'officeStartTime', 'officeEndTime', 'overtimeMultiplier', 'payrollCurrency', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == companyId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 240
+        && data.workingDays is list && data.workingDays.size() >= 1 && data.workingDays.size() <= 7
+        && (data.workingDays[0] is string && data.workingDays[0].size() <= 16)
+        && isTime24h(data.officeStartTime)
+        && isTime24h(data.officeEndTime)
+        && data.overtimeMultiplier is number && data.overtimeMultiplier >= 1 && data.overtimeMultiplier <= 4
+        && data.payrollCurrency in ['INR', 'USD', 'EUR', 'GBP']
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompanySettings(data, companyId) {
+      return data.keys().hasAll([
+          'companyId', 'lateGraceMinutes', 'annualCasualLeaveDays', 'annualSickLeaveDays', 'annualEarnedLeaveDays',
+          'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled', 'notifyBirthdayDaysBefore',
+          'notifyDocumentExpiryDaysBefore', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'lateGraceMinutes', 'annualCasualLeaveDays', 'annualSickLeaveDays', 'annualEarnedLeaveDays',
+          'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled', 'notifyBirthdayDaysBefore',
+          'notifyDocumentExpiryDaysBefore', 'officeLatitude', 'officeLongitude', 'officeGeofenceRadiusMeters',
+          'enforceOfficeGeofence', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && data.lateGraceMinutes is number && data.lateGraceMinutes >= 0 && data.lateGraceMinutes <= 120
+        && data.annualCasualLeaveDays is number && data.annualCasualLeaveDays >= 0 && data.annualCasualLeaveDays <= 60
+        && data.annualSickLeaveDays is number && data.annualSickLeaveDays >= 0 && data.annualSickLeaveDays <= 60
+        && data.annualEarnedLeaveDays is number && data.annualEarnedLeaveDays >= 0 && data.annualEarnedLeaveDays <= 90
+        && data.pfEnabled is bool
+        && data.esiEnabled is bool
+        && data.tdsEnabled is bool
+        && data.professionalTaxEnabled is bool
+        && data.notifyBirthdayDaysBefore is number && data.notifyBirthdayDaysBefore >= 0 && data.notifyBirthdayDaysBefore <= 30
+        && data.notifyDocumentExpiryDaysBefore is number && data.notifyDocumentExpiryDaysBefore >= 1 && data.notifyDocumentExpiryDaysBefore <= 90
+        && (!('officeLatitude' in data) || (data.officeLatitude is number && data.officeLatitude >= -90 && data.officeLatitude <= 90))
+        && (!('officeLongitude' in data) || (data.officeLongitude is number && data.officeLongitude >= -180 && data.officeLongitude <= 180))
+        && (!('officeGeofenceRadiusMeters' in data) || (data.officeGeofenceRadiusMeters is number && data.officeGeofenceRadiusMeters >= 50 && data.officeGeofenceRadiusMeters <= 5000))
+        && (!('enforceOfficeGeofence' in data) || data.enforceOfficeGeofence is bool)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDepartment(data, companyId, departmentId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'code', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'code', 'description',
+          'managerEmployeeId', 'managerUid', 'managerName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == departmentId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 16 && data.code.matches('^[A-Z0-9\\-]+$')
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && (!('managerEmployeeId' in data) || (data.managerEmployeeId is string && data.managerEmployeeId.size() <= 128))
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 120))
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDesignation(data, companyId, designationId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'title', 'code', 'gradeLevel', 'departmentId', 'departmentName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'title', 'code', 'gradeLevel', 'departmentId', 'departmentName',
+          'reportsToDesignationId', 'reportsToTitle', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == designationId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 20 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 24
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && (!('reportsToDesignationId' in data) || (data.reportsToDesignationId is string && data.reportsToDesignationId.size() <= 128))
+        && (!('reportsToTitle' in data) || (data.reportsToTitle is string && data.reportsToTitle.size() <= 80))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeeDirectory(data, companyId, employeeId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeCode', 'fullName', 'gender',
+          'joiningDate', 'departmentId', 'departmentName', 'designationId', 'designationTitle',
+          'employmentType', 'employmentStatus', 'workLocation', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeCode', 'fullName', 'photoUrl', 'gender',
+          'joiningDate', 'birthMonthDay', 'departmentId', 'departmentName', 'designationId', 'designationTitle',
+          'managerId', 'managerUid', 'managerName', 'linkedUid', 'employmentType', 'employmentStatus', 'workLocation',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == employeeId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32 && data.employeeCode.matches('^[A-Z0-9\\-]+$')
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && data.gender in ['Female', 'Male', 'Non-Binary', 'Prefer not to say']
+        && isIsoDate(data.joiningDate)
+        && (!('birthMonthDay' in data) || (data.birthMonthDay is string && data.birthMonthDay.size() <= 5))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isValidId(data.designationId)
+        && data.designationTitle is string && data.designationTitle.size() >= 2 && data.designationTitle.size() <= 80
+        && (!('managerId' in data) || (data.managerId is string && data.managerId.size() <= 128))
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 120))
+        && (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128))
+        && data.employmentType in ['Full-Time', 'Part-Time', 'Contract', 'Intern']
+        && data.employmentStatus in ['active', 'inactive']
+        && data.workLocation is string && data.workLocation.size() >= 2 && data.workLocation.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeePersonalPII(data, companyId, employeeId) {
+      return data.keys().hasAll(['employeeId', 'companyId', 'email', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['employeeId', 'companyId', 'email', 'phone', 'dateOfBirth', 'address', 'emergencyContact', 'updatedBy', 'updatedAt'])
+        && isValidId(data.employeeId)
+        && data.employeeId == employeeId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 10))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeePayrollBank(data, companyId, employeeId) {
+      return data.keys().hasAll(['employeeId', 'companyId', 'basicSalary', 'hra', 'otherAllowances', 'ctcAnnual', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['employeeId', 'companyId', 'basicSalary', 'hra', 'otherAllowances', 'ctcAnnual', 'bankName', 'accountNumber', 'ifscCode', 'panNumber', 'updatedBy', 'updatedAt'])
+        && isValidId(data.employeeId)
+        && data.employeeId == employeeId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && data.basicSalary is number && data.basicSalary >= 0 && data.basicSalary <= 100000000
+        && data.hra is number && data.hra >= 0 && data.hra <= 100000000
+        && data.otherAllowances is number && data.otherAllowances >= 0 && data.otherAllowances <= 100000000
+        && data.ctcAnnual is number && data.ctcAnnual >= 0 && data.ctcAnnual <= 500000000
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100))
+        && (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 36))
+        && (!('ifscCode' in data) || (data.ifscCode is string && data.ifscCode.size() <= 20))
+        && (!('panNumber' in data) || (data.panNumber is string && data.panNumber.size() <= 20))
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShiftTemplate(data, companyId, shiftId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'managerUids', 'name', 'code',
+          'startTime', 'endTime', 'breakMinutes', 'isRotational', 'rotationCycle', 'workingDays',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'managerUids', 'name', 'code',
+          'startTime', 'endTime', 'breakMinutes', 'isRotational', 'rotationCycle', 'workingDays',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == shiftId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isBoundedUidList(data.managerUids)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 20 && data.code.matches('^[A-Z0-9\\-]+$')
+        && isTime24h(data.startTime)
+        && isTime24h(data.endTime)
+        && data.breakMinutes is number && data.breakMinutes >= 0 && data.breakMinutes <= 240
+        && data.isRotational is bool
+        && data.rotationCycle in ['None', 'Weekly', 'Bi-Weekly', 'Monthly']
+        && data.workingDays is list && data.workingDays.size() >= 1 && data.workingDays.size() <= 7
+        && (data.workingDays[0] is string && data.workingDays[0].size() <= 16)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShiftAssignment(data, companyId, assignmentId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'scope', 'departmentId', 'departmentName',
+          'shiftId', 'shiftName', 'shiftStartTime', 'shiftEndTime', 'breakMinutes', 'isRotational',
+          'rotationPattern', 'effectiveFrom', 'status', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'scope', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'managerUid', 'departmentId', 'departmentName', 'shiftId',
+          'shiftName', 'shiftStartTime', 'shiftEndTime', 'breakMinutes', 'isRotational', 'rotationPattern',
+          'effectiveFrom', 'effectiveTo', 'status', 'assignedByUid', 'assignedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == assignmentId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.scope in ['employee', 'department']
+        && (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 128))
+        && (!('employeeCode' in data) || (data.employeeCode is string && data.employeeCode.size() <= 32))
+        && (!('employeeName' in data) || (data.employeeName is string && data.employeeName.size() <= 120))
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() <= 128))
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isValidId(data.shiftId)
+        && data.shiftName is string && data.shiftName.size() >= 2 && data.shiftName.size() <= 80
+        && isTime24h(data.shiftStartTime)
+        && isTime24h(data.shiftEndTime)
+        && data.breakMinutes is number && data.breakMinutes >= 0 && data.breakMinutes <= 240
+        && data.isRotational is bool
+        && data.rotationPattern in ['Standard', 'Weekly Rotation', 'Bi-Weekly Rotation']
+        && isIsoDate(data.effectiveFrom)
+        && (!('effectiveTo' in data) || (data.effectiveTo is string && data.effectiveTo.size() <= 10))
+        && data.status in ['active', 'completed']
+        && isValidId(data.assignedByUid)
+        && data.assignedByName is string && data.assignedByName.size() >= 1 && data.assignedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBreakLogEntry(b) {
+      return b is map
+        && b.keys().hasAll([
+          'id', 'label', 'startTime', 'endTime', 'durationMinutes',
+          'breakInProofId', 'breakOutProofId', 'breakInConfidence', 'breakOutConfidence'
+        ])
+        && b.keys().hasOnly([
+          'id', 'label', 'startTime', 'endTime', 'durationMinutes',
+          'breakInProofId', 'breakOutProofId', 'breakInConfidence', 'breakOutConfidence'
+        ])
+        && b.id is string && b.id.size() >= 1 && b.id.size() <= 32
+        && b.label is string && b.label.size() >= 1 && b.label.size() <= 40
+        && isTime24h(b.startTime)
+        && isEmptyOrTime24h(b.endTime)
+        && b.durationMinutes is number && b.durationMinutes >= 0 && b.durationMinutes <= 480
+        && b.breakInProofId is string && b.breakInProofId.size() <= 48
+        && b.breakOutProofId is string && b.breakOutProofId.size() <= 48
+        && b.breakInConfidence is number && b.breakInConfidence >= 0 && b.breakInConfidence <= 100
+        && b.breakOutConfidence is number && b.breakOutConfidence >= 0 && b.breakOutConfidence <= 100;
+    }
+
+    function isBoundedBreakLogsList(list) {
+      return list is list
+        && list.size() <= 12
+        && (list.size() == 0 || isValidBreakLogEntry(list[0]))
+        && (list.size() <= 1 || isValidBreakLogEntry(list[list.size() - 1]));
+    }
+
+    function isOptionalHttpsUrl(val) {
+      return val == null || (val is string && val.size() <= 1024 && (val == '' || val.matches('^https://.*')));
+    }
+
+    function isOptionalBoundedStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isValidAttendanceSelfieMeta(data) {
+      return (!('selfieUrl' in data) || isOptionalHttpsUrl(data.selfieUrl))
+        && (!('selfieStoragePath' in data) || isOptionalBoundedStr(data.selfieStoragePath, 240))
+        && (!('selfieUploadedAt' in data) || isOptionalBoundedStr(data.selfieUploadedAt, 40))
+        && (!('selfieExpiresAt' in data) || isOptionalBoundedStr(data.selfieExpiresAt, 40))
+        && (!('clockOutSelfieUrl' in data) || isOptionalHttpsUrl(data.clockOutSelfieUrl))
+        && (!('clockOutSelfieStoragePath' in data) || isOptionalBoundedStr(data.clockOutSelfieStoragePath, 240))
+        && (!('clockOutSelfieUploadedAt' in data) || isOptionalBoundedStr(data.clockOutSelfieUploadedAt, 40))
+        && (!('clockOutSelfieExpiresAt' in data) || isOptionalBoundedStr(data.clockOutSelfieExpiresAt, 40))
+        && (!('selfieExpired' in data) || data.selfieExpired is bool);
+    }
+
+    function isValidAttendanceRecord(data, companyId, recordId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode', 'employeeName',
+          'employeeUid', 'departmentId', 'departmentName', 'workDate', 'shiftName', 'scheduledStartTime',
+          'scheduledEndTime', 'scheduledMinutes', 'breakDurationMinutes', 'totalWorkingMinutes',
+          'overtimeMinutes', 'lateMinutes', 'earlyDepartureMinutes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode', 'employeeName',
+          'employeeUid', 'managerUid', 'departmentId', 'departmentName', 'workDate', 'shiftName',
+          'scheduledStartTime', 'scheduledEndTime', 'scheduledMinutes', 'clockInTime', 'clockOutTime',
+          'activeBreakStart', 'breakDurationMinutes', 'breakLogs', 'totalWorkingMinutes', 'overtimeMinutes',
+          'detectedOtMinutes', 'approvedOtMinutes', 'otStatus', 'otPayAmount', 'otHourlyRate', 'otMultiplier',
+          'approvedBy', 'approvedByUid', 'approvedAt', 'otRejectionReason',
+          'lateMinutes', 'earlyDepartureMinutes', 'status',
+          'clockInFaceVerified', 'clockInFaceConfidence', 'clockInFaceMethod', 'clockInFaceNote', 'clockInVerifiedAt',
+          'clockOutFaceVerified', 'clockOutFaceConfidence', 'clockOutFaceMethod', 'clockOutFaceNote', 'clockOutVerifiedAt',
+          'breakInFaceVerified', 'breakInFaceConfidence', 'breakInFaceMethod', 'breakInFaceNote', 'breakInVerifiedAt', 'breakInProofId',
+          'breakOutFaceVerified', 'breakOutFaceConfidence', 'breakOutFaceMethod', 'breakOutFaceNote', 'breakOutVerifiedAt', 'breakOutProofId',
+          'selfieUrl', 'selfieStoragePath', 'selfieUploadedAt', 'selfieExpiresAt',
+          'clockOutSelfieUrl', 'clockOutSelfieStoragePath', 'clockOutSelfieUploadedAt', 'clockOutSelfieExpiresAt',
+          'selfieExpired',
+          'notes', 'otMinutes', 'autoClosed', 'autoClosedAt', 'autoCloseReason', 'hrReviewRequired', 'hrReviewedBy', 'hrReviewedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == recordId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isIsoDate(data.workDate)
+        && data.shiftName is string && data.shiftName.size() >= 2 && data.shiftName.size() <= 80
+        && isTime24h(data.scheduledStartTime)
+        && isTime24h(data.scheduledEndTime)
+        && data.scheduledMinutes is number && data.scheduledMinutes >= 60 && data.scheduledMinutes <= 960
+        && (!('clockInTime' in data) || isEmptyOrTime24h(data.clockInTime))
+        && (!('clockOutTime' in data) || isEmptyOrTime24h(data.clockOutTime))
+        && (!('activeBreakStart' in data) || isEmptyOrTime24h(data.activeBreakStart))
+        && data.breakDurationMinutes is number && data.breakDurationMinutes >= 0 && data.breakDurationMinutes <= 480
+        && (!('breakLogs' in data) || isBoundedBreakLogsList(data.breakLogs))
+        && data.totalWorkingMinutes is number && data.totalWorkingMinutes >= 0 && data.totalWorkingMinutes <= 1440
+        && data.overtimeMinutes is number && data.overtimeMinutes >= 0 && data.overtimeMinutes <= 960
+        && (!('detectedOtMinutes' in data) || (data.detectedOtMinutes is number && data.detectedOtMinutes >= 0 && data.detectedOtMinutes <= 960))
+        && (!('approvedOtMinutes' in data) || (data.approvedOtMinutes is number && data.approvedOtMinutes >= 0 && data.approvedOtMinutes <= 960))
+        && (!('otStatus' in data) || data.otStatus in ['none', 'pending', 'approved', 'rejected'])
+        && (!('otPayAmount' in data) || (data.otPayAmount is number && data.otPayAmount >= 0 && data.otPayAmount <= 10000000))
+        && (!('otHourlyRate' in data) || (data.otHourlyRate is number && data.otHourlyRate >= 0 && data.otHourlyRate <= 1000000))
+        && (!('otMultiplier' in data) || (data.otMultiplier is number && data.otMultiplier >= 0 && data.otMultiplier <= 10))
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 120))
+        && (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128))
+        && (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 40))
+        && (!('otRejectionReason' in data) || (data.otRejectionReason is string && data.otRejectionReason.size() <= 240))
+        && data.lateMinutes is number && data.lateMinutes >= 0 && data.lateMinutes <= 720
+        && data.earlyDepartureMinutes is number && data.earlyDepartureMinutes >= 0 && data.earlyDepartureMinutes <= 720
+        && data.status in ['clocked_in', 'on_break', 'present', 'late', 'half_day', 'absent']
+        && (!('clockInFaceVerified' in data) || data.clockInFaceVerified is bool)
+        && (!('clockInFaceConfidence' in data) || (data.clockInFaceConfidence is number && data.clockInFaceConfidence >= 0 && data.clockInFaceConfidence <= 100))
+        && (!('clockInFaceMethod' in data) || data.clockInFaceMethod in ['enrolled_match', 'first_enrollment', 'hr_correction'])
+        && (!('clockInFaceNote' in data) || (data.clockInFaceNote is string && data.clockInFaceNote.size() <= 160))
+        && (!('clockInVerifiedAt' in data) || (data.clockInVerifiedAt is string && data.clockInVerifiedAt.size() <= 40))
+        && (!('clockOutFaceVerified' in data) || data.clockOutFaceVerified is bool)
+        && (!('clockOutFaceConfidence' in data) || (data.clockOutFaceConfidence is number && data.clockOutFaceConfidence >= 0 && data.clockOutFaceConfidence <= 100))
+        && (!('clockOutFaceMethod' in data) || data.clockOutFaceMethod in ['enrolled_match', 'first_enrollment', 'hr_correction'])
+        && (!('clockOutFaceNote' in data) || (data.clockOutFaceNote is string && data.clockOutFaceNote.size() <= 160))
+        && (!('clockOutVerifiedAt' in data) || (data.clockOutVerifiedAt is string && data.clockOutVerifiedAt.size() <= 40))
+        && (!('breakInFaceVerified' in data) || data.breakInFaceVerified is bool)
+        && (!('breakInFaceConfidence' in data) || (data.breakInFaceConfidence is number && data.breakInFaceConfidence >= 0 && data.breakInFaceConfidence <= 100))
+        && (!('breakInFaceMethod' in data) || data.breakInFaceMethod in ['enrolled_match', 'first_enrollment', 'hr_correction'])
+        && (!('breakInFaceNote' in data) || (data.breakInFaceNote is string && data.breakInFaceNote.size() <= 160))
+        && (!('breakInVerifiedAt' in data) || (data.breakInVerifiedAt is string && data.breakInVerifiedAt.size() <= 40))
+        && (!('breakInProofId' in data) || (data.breakInProofId is string && data.breakInProofId.size() <= 48))
+        && (!('breakOutFaceVerified' in data) || data.breakOutFaceVerified is bool)
+        && (!('breakOutFaceConfidence' in data) || (data.breakOutFaceConfidence is number && data.breakOutFaceConfidence >= 0 && data.breakOutFaceConfidence <= 100))
+        && (!('breakOutFaceMethod' in data) || data.breakOutFaceMethod in ['enrolled_match', 'first_enrollment', 'hr_correction'])
+        && (!('breakOutFaceNote' in data) || (data.breakOutFaceNote is string && data.breakOutFaceNote.size() <= 160))
+        && (!('breakOutVerifiedAt' in data) || (data.breakOutVerifiedAt is string && data.breakOutVerifiedAt.size() <= 40))
+        && (!('breakOutProofId' in data) || (data.breakOutProofId is string && data.breakOutProofId.size() <= 48))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && (!('otMinutes' in data) || (data.otMinutes is number && data.otMinutes >= 0 && data.otMinutes <= 960))
+        && (!('autoClosed' in data) || data.autoClosed is bool)
+        && (!('autoClosedAt' in data) || (data.autoClosedAt is string && data.autoClosedAt.size() <= 40))
+        && (!('autoCloseReason' in data) || (data.autoCloseReason is string && data.autoCloseReason.size() <= 240))
+        && (!('hrReviewRequired' in data) || data.hrReviewRequired is bool)
+        && (!('hrReviewedBy' in data) || (data.hrReviewedBy is string && data.hrReviewedBy.size() <= 120))
+        && (!('hrReviewedAt' in data) || (data.hrReviewedAt is string && data.hrReviewedAt.size() <= 40))
+        && isValidAttendanceSelfieMeta(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFaceProfile(data, companyId, employeeId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'referenceImageDataUrl', 'enrollmentConfidence', 'enrolledByUid',
+          'enrolledByName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'referenceImageDataUrl', 'enrollmentConfidence',
+          'enrolledByUid', 'enrolledByName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == employeeId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeId == employeeId
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() <= 128))
+        && data.referenceImageDataUrl is string && data.referenceImageDataUrl.size() >= 30 && data.referenceImageDataUrl.size() <= 120000
+        && data.enrollmentConfidence is number && data.enrollmentConfidence >= 0 && data.enrollmentConfidence <= 100
+        && isValidId(data.enrolledByUid)
+        && data.enrolledByName is string && data.enrolledByName.size() >= 1 && data.enrolledByName.size() <= 120
+        && data.status in ['active', 'reset']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSelfieProofId(proofId) {
+      return proofId in ['clock_in', 'clock_out'] || proofId.matches('^break_(in|out)_[0-9]{10,16}$');
+    }
+
+    function isValidAttendanceSelfieProof(data, companyId, recordId, proofId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'attendanceRecordId', 'employeeId',
+          'employeeUid', 'proofType', 'verified', 'confidence', 'method', 'reason', 'capturedAt',
+          'selfieDataUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'attendanceRecordId', 'employeeId',
+          'employeeUid', 'proofType', 'verified', 'confidence', 'method', 'reason', 'capturedAt',
+          'distanceMeters', 'geofenceRadiusMeters', 'geofenceVerified',
+          'selfieDataUrl', 'createdAt'
+        ])
+        && data.id == proofId
+        && isValidSelfieProofId(proofId)
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.attendanceRecordId)
+        && data.attendanceRecordId == recordId
+        && isValidId(data.employeeId)
+        && isValidId(data.employeeUid)
+        && data.proofType in ['clock_in', 'clock_out', 'break_in', 'break_out']
+        && (
+          (proofId in ['clock_in', 'clock_out'] && data.proofType == proofId) ||
+          (proofId.matches('^break_in_[0-9]{10,16}$') && data.proofType == 'break_in') ||
+          (proofId.matches('^break_out_[0-9]{10,16}$') && data.proofType == 'break_out')
+        )
+        && data.verified == true
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 100
+        && data.method is string && data.method.size() >= 2 && data.method.size() <= 32
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 160
+        && data.capturedAt is string && data.capturedAt.size() >= 8 && data.capturedAt.size() <= 40
+        && (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 20000000))
+        && (!('geofenceRadiusMeters' in data) || (data.geofenceRadiusMeters is number && data.geofenceRadiusMeters >= 50 && data.geofenceRadiusMeters <= 5000))
+        && (!('geofenceVerified' in data) || data.geofenceVerified is bool)
+        && data.selfieDataUrl is string && data.selfieDataUrl.size() >= 30 && data.selfieDataUrl.size() <= 120000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttendanceCorrection(data, companyId, correctionId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'attendanceRecordId', 'employeeId',
+          'employeeCode', 'employeeName', 'employeeUid', 'departmentName', 'workDate',
+          'requestedClockIn', 'requestedClockOut', 'requestedBreakMinutes', 'reason', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'attendanceRecordId', 'employeeId',
+          'employeeCode', 'employeeName', 'employeeUid', 'managerUid', 'departmentName', 'workDate',
+          'requestedClockIn', 'requestedClockOut', 'requestedBreakMinutes', 'reason', 'status',
+          'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'requestType', 'approvedClockOut', 'outOfZoneGpsLat', 'outOfZoneGpsLng',
+          'outOfZoneDistanceMeters', 'geofenceRadiusMeters', 'outOfZoneSelfieDataUrl',
+          'outOfZoneFaceVerified', 'outOfZoneFaceConfidence', 'outOfZoneCapturedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == correctionId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.attendanceRecordId)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isIsoDate(data.workDate)
+        && isTime24h(data.requestedClockIn)
+        && isTime24h(data.requestedClockOut)
+        && data.requestedBreakMinutes is number && data.requestedBreakMinutes >= 0 && data.requestedBreakMinutes <= 480
+        && data.reason is string && data.reason.size() >= 4 && data.reason.size() <= 300
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 240))
+        && (!('requestType' in data) || data.requestType in ['standard', 'out_of_zone_clock_out'])
+        && (!('approvedClockOut' in data) || isEmptyOrTime24h(data.approvedClockOut))
+        && (!('outOfZoneGpsLat' in data) || (data.outOfZoneGpsLat is number && data.outOfZoneGpsLat >= -90 && data.outOfZoneGpsLat <= 90))
+        && (!('outOfZoneGpsLng' in data) || (data.outOfZoneGpsLng is number && data.outOfZoneGpsLng >= -180 && data.outOfZoneGpsLng <= 180))
+        && (!('outOfZoneDistanceMeters' in data) || (data.outOfZoneDistanceMeters is number && data.outOfZoneDistanceMeters >= 0 && data.outOfZoneDistanceMeters <= 20000000))
+        && (!('geofenceRadiusMeters' in data) || (data.geofenceRadiusMeters is number && data.geofenceRadiusMeters >= 50 && data.geofenceRadiusMeters <= 5000))
+        && (!('outOfZoneSelfieDataUrl' in data) || (data.outOfZoneSelfieDataUrl is string && data.outOfZoneSelfieDataUrl.size() <= 120000))
+        && (!('outOfZoneFaceVerified' in data) || data.outOfZoneFaceVerified is bool)
+        && (!('outOfZoneFaceConfidence' in data) || (data.outOfZoneFaceConfidence is number && data.outOfZoneFaceConfidence >= 0 && data.outOfZoneFaceConfidence <= 100))
+        && (!('outOfZoneCapturedAt' in data) || (data.outOfZoneCapturedAt is string && data.outOfZoneCapturedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimesheetEntry(data, companyId, timesheetId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode', 'employeeName',
+          'employeeUid', 'departmentName', 'workDate', 'weekKey', 'monthKey', 'projectName', 'taskTitle',
+          'hoursWorked', 'billable', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode', 'employeeName',
+          'employeeUid', 'managerUid', 'departmentName', 'workDate', 'weekKey', 'monthKey', 'projectName',
+          'taskTitle', 'hoursWorked', 'billable', 'notes', 'status', 'correctionReason', 'reviewedByUid',
+          'reviewedByName', 'reviewNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == timesheetId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isIsoDate(data.workDate)
+        && data.weekKey is string && data.weekKey.size() >= 6 && data.weekKey.size() <= 12
+        && isMonthKey(data.monthKey)
+        && data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 100
+        && data.taskTitle is string && data.taskTitle.size() >= 2 && data.taskTitle.size() <= 160
+        && data.hoursWorked is number && data.hoursWorked >= 0.25 && data.hoursWorked <= 24
+        && data.billable is bool
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && data.status in ['draft', 'submitted', 'approved', 'rejected', 'correction_requested']
+        && (!('correctionReason' in data) || (data.correctionReason is string && data.correctionReason.size() <= 240))
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaveType(data, companyId, leaveTypeId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'code', 'annualQuota',
+          'isPaid', 'requiresAttachment', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'code', 'annualQuota',
+          'isPaid', 'requiresAttachment', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == leaveTypeId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 16 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.annualQuota is number && data.annualQuota >= 0 && data.annualQuota <= 180
+        && data.isPaid is bool
+        && data.requiresAttachment is bool
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaveRequest(data, companyId, leaveId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode', 'employeeName',
+          'employeeUid', 'departmentId', 'departmentName', 'leaveTypeId', 'leaveTypeCode', 'leaveTypeName',
+          'isPaid', 'startDate', 'endDate', 'totalDays', 'reason', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode', 'employeeName',
+          'employeeUid', 'managerUid', 'departmentId', 'departmentName', 'leaveTypeId', 'leaveTypeCode', 'leaveTypeName',
+          'isPaid', 'startDate', 'endDate', 'totalDays', 'reason', 'attachmentName', 'attachmentUrl',
+          'status', 'managerReviewerUid', 'managerReviewerName', 'hrReviewerUid', 'hrReviewerName',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == leaveId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isValidId(data.leaveTypeId)
+        && data.leaveTypeCode is string && data.leaveTypeCode.size() >= 2 && data.leaveTypeCode.size() <= 16
+        && data.leaveTypeName is string && data.leaveTypeName.size() >= 2 && data.leaveTypeName.size() <= 60
+        && data.isPaid is bool
+        && isIsoDate(data.startDate)
+        && isIsoDate(data.endDate)
+        && data.endDate >= data.startDate
+        && data.totalDays is number && data.totalDays >= 1 && data.totalDays <= 180
+        && data.reason is string && data.reason.size() >= 4 && data.reason.size() <= 300
+        && (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 160))
+        && (!('attachmentUrl' in data) || (data.attachmentUrl is string && data.attachmentUrl.size() <= 512))
+        && data.status in ['pending_manager', 'pending_hr', 'approved', 'rejected', 'cancelled']
+        && (!('managerReviewerUid' in data) || (data.managerReviewerUid is string && data.managerReviewerUid.size() <= 128))
+        && (!('managerReviewerName' in data) || (data.managerReviewerName is string && data.managerReviewerName.size() <= 120))
+        && (!('hrReviewerUid' in data) || (data.hrReviewerUid is string && data.hrReviewerUid.size() <= 128))
+        && (!('hrReviewerName' in data) || (data.hrReviewerName is string && data.hrReviewerName.size() <= 120))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHoliday(data, companyId, holidayId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'date', 'type',
+          'location', 'isOptional', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'date', 'type',
+          'location', 'isOptional', 'description', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == holidayId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && isIsoDate(data.date)
+        && data.type in ['National', 'Regional', 'Company']
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 80
+        && data.isOptional is bool
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationItem(data, companyId, notificationId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'recipientUid', 'category',
+          'title', 'message', 'targetModule', 'isRead', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'recipientUid', 'category',
+          'title', 'message', 'targetModule', 'isRead', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == notificationId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.recipientUid)
+        && data.category in ['leave', 'attendance', 'milestone', 'document', 'system']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 300
+        && data.targetModule is string && data.targetModule.size() >= 2 && data.targetModule.size() <= 40
+        && data.isRead is bool
+        && isValidId(data.createdByUid)
+        && data.createdByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalaryStructure(data, companyId, structureId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'code', 'basicPct',
+          'hraPct', 'allowancePct', 'overtimeEligible', 'pfRatePct', 'esiRatePct', 'ptAmount',
+          'tdsRatePct', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'name', 'code', 'basicPct',
+          'hraPct', 'allowancePct', 'overtimeEligible', 'otMultiplier', 'pfRatePct', 'esiRatePct', 'ptAmount',
+          'tdsRatePct', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == structureId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 20 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.basicPct is number && data.basicPct >= 10 && data.basicPct <= 100
+        && data.hraPct is number && data.hraPct >= 0 && data.hraPct <= 50
+        && data.allowancePct is number && data.allowancePct >= 0 && data.allowancePct <= 70
+        && data.overtimeEligible is bool
+        && (!('otMultiplier' in data) || (data.otMultiplier is number && data.otMultiplier >= 1 && data.otMultiplier <= 4))
+        && data.pfRatePct is number && data.pfRatePct >= 0 && data.pfRatePct <= 24
+        && data.esiRatePct is number && data.esiRatePct >= 0 && data.esiRatePct <= 5
+        && data.ptAmount is number && data.ptAmount >= 0 && data.ptAmount <= 2500
+        && data.tdsRatePct is number && data.tdsRatePct >= 0 && data.tdsRatePct <= 35
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayrollRun(data, companyId, runId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'monthKey', 'payPeriodLabel',
+          'currency', 'status', 'employeeCount', 'totalGross', 'totalDeductions', 'totalNetPay',
+          'totalEmployerPf', 'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled',
+          'draftLinesJson', 'generatedByUid', 'generatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'monthKey', 'payPeriodLabel',
+          'currency', 'status', 'employeeCount', 'totalGross', 'totalDeductions', 'totalNetPay',
+          'totalEmployerPf', 'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled',
+          'draftLinesJson', 'notes', 'generatedByUid', 'generatedByName', 'finalizedByUid',
+          'finalizedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == runId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isMonthKey(data.monthKey)
+        && data.payPeriodLabel is string && data.payPeriodLabel.size() >= 2 && data.payPeriodLabel.size() <= 40
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && data.status in ['draft', 'in_review', 'finalized']
+        && data.employeeCount is number && data.employeeCount >= 0 && data.employeeCount <= 5000
+        && data.totalGross is number && data.totalGross >= 0 && data.totalGross <= 1000000000
+        && data.totalDeductions is number && data.totalDeductions >= 0 && data.totalDeductions <= 1000000000
+        && data.totalNetPay is number && data.totalNetPay >= 0 && data.totalNetPay <= 1000000000
+        && data.totalEmployerPf is number && data.totalEmployerPf >= 0 && data.totalEmployerPf <= 1000000000
+        && data.pfEnabled is bool
+        && data.esiEnabled is bool
+        && data.tdsEnabled is bool
+        && data.professionalTaxEnabled is bool
+        && data.draftLinesJson is string && data.draftLinesJson.size() >= 2 && data.draftLinesJson.size() <= 200000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && isValidId(data.generatedByUid)
+        && data.generatedByName is string && data.generatedByName.size() >= 1 && data.generatedByName.size() <= 120
+        && (!('finalizedByUid' in data) || (data.finalizedByUid is string && data.finalizedByUid.size() <= 128))
+        && (!('finalizedByName' in data) || (data.finalizedByName is string && data.finalizedByName.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayslipRecord(data, companyId, payslipId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'payrollRunId', 'monthKey',
+          'payPeriodLabel', 'currency', 'employeeId', 'employeeCode', 'employeeName',
+          'departmentName', 'designationTitle', 'workingDays', 'paidDays', 'unpaidLeaveDays',
+          'overtimeHours', 'basicPay', 'hraPay', 'otherAllowances', 'overtimePay', 'bonusPay',
+          'grossPay', 'pfEmployee', 'esiEmployee', 'professionalTax', 'tdsTax', 'lopDeduction',
+          'otherDeductions', 'totalDeductions', 'employerPf', 'netPay', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'payrollRunId', 'monthKey',
+          'payPeriodLabel', 'currency', 'employeeId', 'employeeCode', 'employeeName', 'employeeUid',
+          'departmentName', 'designationTitle', 'bankName', 'maskedAccountNumber',
+          'workingDays', 'paidDays', 'unpaidLeaveDays', 'overtimeHours',
+          'basicPay', 'hraPay', 'otherAllowances', 'overtimePay', 'bonusPay', 'reimbursementPay', 'grossPay',
+          'pfEmployee', 'esiEmployee', 'professionalTax', 'tdsTax', 'lopDeduction', 'otherDeductions',
+          'totalDeductions', 'employerPf', 'netPay', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == payslipId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.payrollRunId)
+        && isMonthKey(data.monthKey)
+        && data.payPeriodLabel is string && data.payPeriodLabel.size() >= 2 && data.payPeriodLabel.size() <= 40
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() <= 128))
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && data.designationTitle is string && data.designationTitle.size() >= 2 && data.designationTitle.size() <= 80
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100))
+        && (!('maskedAccountNumber' in data) || (data.maskedAccountNumber is string && data.maskedAccountNumber.size() <= 36))
+        && data.workingDays is number && data.workingDays >= 0 && data.workingDays <= 31
+        && data.paidDays is number && data.paidDays >= 0 && data.paidDays <= 31
+        && data.unpaidLeaveDays is number && data.unpaidLeaveDays >= 0 && data.unpaidLeaveDays <= 31
+        && data.overtimeHours is number && data.overtimeHours >= 0 && data.overtimeHours <= 500
+        && data.basicPay is number && data.basicPay >= 0 && data.basicPay <= 100000000
+        && data.hraPay is number && data.hraPay >= 0 && data.hraPay <= 100000000
+        && data.otherAllowances is number && data.otherAllowances >= 0 && data.otherAllowances <= 100000000
+        && data.overtimePay is number && data.overtimePay >= 0 && data.overtimePay <= 100000000
+        && data.bonusPay is number && data.bonusPay >= 0 && data.bonusPay <= 100000000
+        && (!('reimbursementPay' in data) || (data.reimbursementPay is number && data.reimbursementPay >= 0 && data.reimbursementPay <= 100000000))
+        && data.grossPay is number && data.grossPay >= 0 && data.grossPay <= 200000000
+        && data.pfEmployee is number && data.pfEmployee >= 0 && data.pfEmployee <= 50000000
+        && data.esiEmployee is number && data.esiEmployee >= 0 && data.esiEmployee <= 50000000
+        && data.professionalTax is number && data.professionalTax >= 0 && data.professionalTax <= 50000
+        && data.tdsTax is number && data.tdsTax >= 0 && data.tdsTax <= 100000000
+        && data.lopDeduction is number && data.lopDeduction >= 0 && data.lopDeduction <= 100000000
+        && data.otherDeductions is number && data.otherDeductions >= 0 && data.otherDeductions <= 100000000
+        && data.totalDeductions is number && data.totalDeductions >= 0 && data.totalDeductions <= 200000000
+        && data.employerPf is number && data.employerPf >= 0 && data.employerPf <= 50000000
+        && data.netPay is number && data.netPay >= 0 && data.netPay <= 200000000
+        && data.status == 'finalized'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalaryAdvance(data, companyId, advanceId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'departmentName', 'currency', 'amount', 'advanceDate',
+          'repaymentMonthKey', 'reason', 'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentName', 'currency', 'amount', 'advanceDate',
+          'repaymentMonthKey', 'reason', 'status', 'deductedPayrollRunId', 'approvedByUid',
+          'approvedByName', 'rejectionReason', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == advanceId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() <= 128))
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && data.amount is number && data.amount >= 1 && data.amount <= 100000000
+        && isIsoDate(data.advanceDate)
+        && isMonthKey(data.repaymentMonthKey)
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 240
+        && data.status in ['pending', 'approved', 'deducted', 'rejected', 'cancelled']
+        && (!('deductedPayrollRunId' in data) || (data.deductedPayrollRunId is string && data.deductedPayrollRunId.size() <= 128))
+        && (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128))
+        && (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 240))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPerformanceGoal(data, companyId, goalId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentId', 'departmentName', 'cycleLabel', 'title',
+          'category', 'metricTarget', 'weightPct', 'progressPct', 'dueDate', 'status',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'managerUid', 'departmentId', 'departmentName',
+          'cycleLabel', 'title', 'category', 'metricTarget', 'weightPct', 'progressPct',
+          'dueDate', 'status', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == goalId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && data.cycleLabel is string && data.cycleLabel.size() >= 2 && data.cycleLabel.size() <= 40
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.category in ['OKR', 'KPI', 'Development']
+        && data.metricTarget is string && data.metricTarget.size() >= 2 && data.metricTarget.size() <= 160
+        && data.weightPct is number && data.weightPct >= 1 && data.weightPct <= 100
+        && data.progressPct is number && data.progressPct >= 0 && data.progressPct <= 100
+        && isIsoDate(data.dueDate)
+        && data.status in ['not_started', 'on_track', 'at_risk', 'completed']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPerformanceReview(data, companyId, reviewId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentId', 'departmentName', 'cycleLabel',
+          'selfRating', 'managerRating', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'managerUid', 'departmentId', 'departmentName',
+          'cycleLabel', 'selfSummary', 'selfRating', 'managerFeedback', 'managerRating',
+          'developmentPlan', 'reviewerUid', 'reviewerName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reviewId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && data.cycleLabel is string && data.cycleLabel.size() >= 2 && data.cycleLabel.size() <= 40
+        && (!('selfSummary' in data) || (data.selfSummary is string && data.selfSummary.size() <= 500))
+        && data.selfRating is number && data.selfRating >= 0 && data.selfRating <= 5
+        && (!('managerFeedback' in data) || (data.managerFeedback is string && data.managerFeedback.size() <= 500))
+        && data.managerRating is number && data.managerRating >= 0 && data.managerRating <= 5
+        && (!('developmentPlan' in data) || (data.developmentPlan is string && data.developmentPlan.size() <= 400))
+        && (!('reviewerUid' in data) || (data.reviewerUid is string && data.reviewerUid.size() <= 128))
+        && (!('reviewerName' in data) || (data.reviewerName is string && data.reviewerName.size() <= 120))
+        && data.status in ['self_pending', 'manager_review', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseClaim(data, companyId, claimId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentId', 'departmentName', 'expenseDate',
+          'category', 'title', 'currency', 'amount', 'merchant', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'managerUid', 'departmentId', 'departmentName',
+          'expenseDate', 'category', 'title', 'currency', 'amount', 'merchant', 'receiptName',
+          'receiptUrl', 'notes', 'status', 'managerReviewerUid', 'managerReviewerName',
+          'hrReviewerUid', 'hrReviewerName', 'rejectionReason', 'reimbursedRef',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == claimId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128))
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && isIsoDate(data.expenseDate)
+        && data.category in ['Travel', 'Meals', 'Software', 'Equipment', 'Accommodation', 'Client', 'Other']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && data.amount is number && data.amount >= 1 && data.amount <= 10000000
+        && data.merchant is string && data.merchant.size() >= 2 && data.merchant.size() <= 100
+        && (!('receiptName' in data) || (data.receiptName is string && data.receiptName.size() <= 160))
+        && (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() <= 512))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.status in ['pending_manager', 'pending_hr', 'approved', 'reimbursed', 'rejected', 'cancelled']
+        && (!('managerReviewerUid' in data) || (data.managerReviewerUid is string && data.managerReviewerUid.size() <= 128))
+        && (!('managerReviewerName' in data) || (data.managerReviewerName is string && data.managerReviewerName.size() <= 120))
+        && (!('hrReviewerUid' in data) || (data.hrReviewerUid is string && data.hrReviewerUid.size() <= 128))
+        && (!('hrReviewerName' in data) || (data.hrReviewerName is string && data.hrReviewerName.size() <= 120))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 240))
+        && (!('reimbursedRef' in data) || (data.reimbursedRef is string && data.reimbursedRef.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeeDocument(data, companyId, docId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentName', 'title', 'category', 'fileName',
+          'fileSizeKb', 'issueDate', 'status', 'uploadedByUid', 'uploadedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentName', 'title', 'category', 'fileName',
+          'fileMimeType', 'fileSizeKb', 'documentUrl', 'storageType', 'storageProvider',
+          'storageLocation', 'hasStoredFile', 'issueDate', 'expiryDate', 'notes',
+          'status', 'uploadedByUid', 'uploadedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && isValidId(data.employeeUid)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.category in ['Offer Letter', 'Employment Contract', 'ID Proof', 'Tax & Compliance', 'Certificate', 'Policy Acknowledgment']
+        && data.fileName is string && data.fileName.size() >= 2 && data.fileName.size() <= 160
+        && (!('fileMimeType' in data) || (data.fileMimeType is string && data.fileMimeType.size() <= 100))
+        && data.fileSizeKb is number && data.fileSizeKb >= 1 && data.fileSizeKb <= 51200
+        && (!('documentUrl' in data) || (data.documentUrl is string && data.documentUrl.size() <= 512))
+        && (!('storageType' in data) || data.storageType in ['in_app_vault', 'cloud_link', 'physical_archive'])
+        && (!('storageProvider' in data) || (data.storageProvider is string && data.storageProvider.size() <= 40))
+        && (!('storageLocation' in data) || (data.storageLocation is string && data.storageLocation.size() <= 200))
+        && (!('hasStoredFile' in data) || data.hasStoredFile is bool)
+        && isIsoDate(data.issueDate)
+        && (!('expiryDate' in data) || (data.expiryDate is string && (data.expiryDate == '' || isIsoDate(data.expiryDate))))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && data.status in ['active', 'archived']
+        && isValidId(data.uploadedByUid)
+        && data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeeDocumentContent(data, companyId, docId, contentId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'documentId', 'fileName', 'fileMimeType', 'fileSizeKb',
+          'dataUrl', 'uploadedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'documentId', 'fileName', 'fileMimeType', 'fileSizeKb',
+          'dataUrl', 'uploadedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == contentId
+        && contentId == 'data'
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.documentId)
+        && data.documentId == docId
+        && data.fileName is string && data.fileName.size() >= 2 && data.fileName.size() <= 160
+        && data.fileMimeType is string && data.fileMimeType.size() >= 1 && data.fileMimeType.size() <= 100
+        && data.fileSizeKb is number && data.fileSizeKb >= 1 && data.fileSizeKb <= 650
+        && data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 920000
+        && isValidId(data.uploadedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHrLetter(data, companyId, letterId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'departmentName', 'designationTitle', 'letterType', 'referenceNumber',
+          'issueDate', 'companyName', 'subject', 'bodyText', 'includeSalaryTable', 'currency',
+          'basicMonthly', 'hraMonthly', 'allowancesMonthly', 'grossMonthly', 'netMonthly',
+          'annualCtc', 'signatoryName', 'signatoryTitle', 'issuedByUid', 'issuedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'companyOwnerUid', 'hrAdminUids', 'employeeId', 'employeeCode',
+          'employeeName', 'employeeUid', 'departmentName', 'designationTitle', 'email',
+          'joiningDate', 'letterType', 'referenceNumber', 'issueDate', 'companyName',
+          'companyAddress', 'subject', 'bodyText', 'includeSalaryTable', 'salaryStructureName',
+          'currency', 'basicMonthly', 'hraMonthly', 'allowancesMonthly', 'grossMonthly',
+          'netMonthly', 'annualCtc', 'signatoryName', 'signatoryTitle', 'issuedByUid',
+          'issuedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == letterId
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isBoundedUidList(data.hrAdminUids)
+        && isValidId(data.employeeId)
+        && data.employeeCode is string && data.employeeCode.size() >= 2 && data.employeeCode.size() <= 32
+        && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 120
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() <= 128))
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 80
+        && data.designationTitle is string && data.designationTitle.size() >= 2 && data.designationTitle.size() <= 80
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('joiningDate' in data) || (data.joiningDate is string && data.joiningDate.size() <= 16))
+        && data.letterType in [
+          'Offer Letter',
+          'Appointment Letter',
+          'Increment Letter',
+          'Experience & Relieving Letter',
+          'Warning Letter'
+        ]
+        && data.referenceNumber is string && data.referenceNumber.size() >= 2 && data.referenceNumber.size() <= 48
+        && isIsoDate(data.issueDate)
+        && data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120
+        && (!('companyAddress' in data) || (data.companyAddress is string && data.companyAddress.size() <= 240))
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 200
+        && data.bodyText is string && data.bodyText.size() >= 10 && data.bodyText.size() <= 10000
+        && data.includeSalaryTable is bool
+        && (!('salaryStructureName' in data) || (data.salaryStructureName is string && data.salaryStructureName.size() <= 80))
+        && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+        && data.basicMonthly is number && data.basicMonthly >= 0 && data.basicMonthly <= 100000000
+        && data.hraMonthly is number && data.hraMonthly >= 0 && data.hraMonthly <= 100000000
+        && data.allowancesMonthly is number && data.allowancesMonthly >= 0 && data.allowancesMonthly <= 100000000
+        && data.grossMonthly is number && data.grossMonthly >= 0 && data.grossMonthly <= 200000000
+        && data.netMonthly is number && data.netMonthly >= 0 && data.netMonthly <= 200000000
+        && data.annualCtc is number && data.annualCtc >= 0 && data.annualCtc <= 2400000000
+        && data.signatoryName is string && data.signatoryName.size() >= 1 && data.signatoryName.size() <= 120
+        && data.signatoryTitle is string && data.signatoryTitle.size() >= 1 && data.signatoryTitle.size() <= 120
+        && isValidId(data.issuedByUid)
+        && data.issuedByName is string && data.issuedByName.size() >= 1 && data.issuedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, companyId) {
+      return data.keys().hasAll([
+          'companyId', 'companyOwnerUid', 'actorUid', 'actorName', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'companyOwnerUid', 'actorUid', 'actorName', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'
+        ])
+        && isValidId(data.companyId)
+        && data.companyId == companyId
+        && isValidId(data.companyOwnerUid)
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole in ['SUPER_ADMIN', 'HR_ADMIN', 'MANAGER', 'EMPLOYEE']
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 80
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(uid)
+        && isValidAdminRegistry(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (
+          (isBootstrapOwner() && isOwner(uid) && incoming().email == request.auth.token.email) ||
+          isAdmin()
+        );
+      allow update, delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isHRAdmin());
+      allow list: if isSignedIn() && (isHRAdmin() || resource.data.uid == request.auth.uid || resource.data.companyOwnerUid == request.auth.uid);
+      allow create: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(uid) && (
+            incoming().role == 'EMPLOYEE' ||
+            (isBootstrapOwner() && incoming().role == 'SUPER_ADMIN')
+          )) ||
+          isAdminOrOwner()
+        );
+      allow update: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdminOrOwner()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'department', 'jobTitle', 'companyOwnerUid', 'status', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/contact {
+        allow get: if isValidId(uid) && (isOwner(uid) || isHRAdmin());
+        allow list: if false;
+        allow create: if isValidId(uid)
+          && isValidUserPrivateInfo(incoming(), uid)
+          && incoming().updatedAt == request.time
+          && (isOwner(uid) || isHRAdmin());
+        allow update: if isValidId(uid)
+          && isValidUserPrivateInfo(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || isHRAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'emergencyContact', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    match /roles/{roleId} {
+      allow get: if isValidId(roleId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(roleId)
+        && isValidRoleDefinition(incoming(), roleId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isBootstrapOwner());
+      allow update: if isValidId(roleId)
+        && isValidRoleDefinition(incoming(), roleId)
+        && incoming().id == existing().id
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'description', 'permissions', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && (isSameCompany(companyId) || isAdminOrOwner());
+      allow list: if isSignedIn() && (isAdminOrOwner() || resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(companyId)
+        && isValidCompany(incoming(), companyId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdminOrOwner();
+      allow update: if isValidId(companyId)
+        && isValidCompany(incoming(), companyId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdminOrOwner() ||
+          (
+            isHRAdmin()
+            && isSameCompany(companyId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'address', 'workingDays', 'officeStartTime', 'officeEndTime', 'overtimeMultiplier', 'payrollCurrency', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(companyId) && isAdminOrOwner();
+
+      match /settings/{settingId} {
+        allow get: if isValidId(companyId) && isValidId(settingId) && (isSameCompany(companyId) || isAdminOrOwner());
+        allow list: if isSignedIn() && (isAdminOrOwner() || resource.data.companyId == companyId);
+        allow create: if isValidId(companyId) && isValidId(settingId)
+          && isValidCompanySettings(incoming(), companyId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(settingId)
+          && isValidCompanySettings(incoming(), companyId)
+          && incoming().companyId == existing().companyId
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lateGraceMinutes', 'annualCasualLeaveDays', 'annualSickLeaveDays', 'annualEarnedLeaveDays',
+                'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled', 'notifyBirthdayDaysBefore',
+                'notifyDocumentExpiryDaysBefore', 'officeLatitude', 'officeLongitude', 'officeGeofenceRadiusMeters',
+                'enforceOfficeGeofence', 'updatedBy', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(settingId) && isAdminOrOwner();
+      }
+
+      match /departments/{departmentId} {
+        allow get: if isValidId(companyId) && isValidId(departmentId) && (
+          isAdminOrOwner() || (isSameCompany(companyId) && (isHRAdmin() || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(departmentId)
+          && isValidDepartment(incoming(), companyId, departmentId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(departmentId)
+          && isValidDepartment(incoming(), companyId, departmentId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'code', 'description', 'managerEmployeeId', 'managerUid', 'managerName', 'hrAdminUids', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(departmentId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /designations/{designationId} {
+        allow get: if isValidId(companyId) && isValidId(designationId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(designationId)
+          && isValidDesignation(incoming(), companyId, designationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && existsAfter(/databases/$(database)/documents/companies/$(companyId)/departments/$(incoming().departmentId))
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(designationId)
+          && isValidDesignation(incoming(), companyId, designationId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'code', 'gradeLevel', 'departmentId', 'departmentName', 'reportsToDesignationId', 'reportsToTitle', 'description', 'hrAdminUids', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(designationId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /employees/{employeeId} {
+        allow get: if isValidId(companyId) && isValidId(employeeId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().linkedUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.linkedUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(employeeId)
+          && isValidEmployeeDirectory(incoming(), companyId, employeeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && existsAfter(/databases/$(database)/documents/companies/$(companyId)/departments/$(incoming().departmentId))
+              && existsAfter(/databases/$(database)/documents/companies/$(companyId)/designations/$(incoming().designationId))
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(employeeId)
+          && isValidEmployeeDirectory(incoming(), companyId, employeeId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'employeeCode', 'fullName', 'photoUrl', 'gender', 'joiningDate', 'birthMonthDay',
+                'departmentId', 'departmentName', 'designationId', 'designationTitle',
+                'managerId', 'managerUid', 'managerName', 'linkedUid',
+                'employmentType', 'employmentStatus', 'workLocation', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(employeeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+
+        match /restricted/personal {
+          allow get: if isValidId(companyId) && isValidId(employeeId) && (
+            isAdminOrOwner() ||
+            (isSameCompany(companyId) && (
+              isHRAdmin() ||
+              get(/databases/$(database)/documents/companies/$(companyId)/employees/$(employeeId)).data.linkedUid == request.auth.uid
+            ))
+          );
+          allow list: if isSignedIn() && (isAdminOrOwner() || resource.data.companyId == companyId);
+          allow create: if isValidId(companyId) && isValidId(employeeId)
+            && isValidEmployeePersonalPII(incoming(), companyId, employeeId)
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          allow update: if isValidId(companyId) && isValidId(employeeId)
+            && isValidEmployeePersonalPII(incoming(), companyId, employeeId)
+            && incoming().employeeId == existing().employeeId
+            && incoming().companyId == existing().companyId
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (
+              isAdminOrOwner() ||
+              (
+                isSameCompany(companyId) &&
+                isHRAdmin() &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'email', 'phone', 'dateOfBirth', 'address', 'emergencyContact', 'updatedBy', 'updatedAt'
+                ])
+              )
+            );
+          allow delete: if isValidId(companyId) && isValidId(employeeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        }
+
+        match /restricted/payroll {
+          allow get: if isValidId(companyId) && isValidId(employeeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          allow list: if isSignedIn() && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          allow create: if isValidId(companyId) && isValidId(employeeId)
+            && isValidEmployeePayrollBank(incoming(), companyId, employeeId)
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          allow update: if isValidId(companyId) && isValidId(employeeId)
+            && isValidEmployeePayrollBank(incoming(), companyId, employeeId)
+            && incoming().employeeId == existing().employeeId
+            && incoming().companyId == existing().companyId
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (
+              isAdminOrOwner() ||
+              (
+                isHRAdmin()
+                && isSameCompany(companyId)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'basicSalary', 'hra', 'otherAllowances', 'ctcAnnual', 'bankName', 'accountNumber', 'ifscCode', 'panNumber', 'updatedBy', 'updatedAt'
+                ])
+              )
+            );
+          allow delete: if isValidId(companyId) && isValidId(employeeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        }
+      }
+
+      match /shifts/{shiftId} {
+        allow get: if isValidId(companyId) && isValidId(shiftId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || request.auth.uid in existing().managerUids))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids) ||
+          (resource.data.managerUids is list && request.auth.uid in resource.data.managerUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(shiftId)
+          && isValidShiftTemplate(incoming(), companyId, shiftId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(shiftId)
+          && isValidShiftTemplate(incoming(), companyId, shiftId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'code', 'startTime', 'endTime', 'breakMinutes', 'isRotational', 'rotationCycle',
+                'workingDays', 'hrAdminUids', 'managerUids', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(shiftId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /shift_assignments/{assignmentId} {
+        allow get: if isValidId(companyId) && isValidId(assignmentId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(assignmentId)
+          && isValidShiftAssignment(incoming(), companyId, assignmentId)
+          && incoming().assignedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && existsAfter(/databases/$(database)/documents/companies/$(companyId)/shifts/$(incoming().shiftId))
+              && existsAfter(/databases/$(database)/documents/companies/$(companyId)/departments/$(incoming().departmentId))
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(assignmentId)
+          && isValidShiftAssignment(incoming(), companyId, assignmentId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().assignedByUid == existing().assignedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'effectiveTo', 'status', 'isRotational', 'rotationPattern', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(assignmentId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /attendance_records/{recordId} {
+        allow get: if isValidId(companyId) && isValidId(recordId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(recordId)
+          && isValidAttendanceRecord(incoming(), companyId, recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(recordId)
+          && isValidAttendanceRecord(incoming(), companyId, recordId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().workDate == existing().workDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && (
+                !('clockOutTime' in incoming()) ||
+                incoming().clockOutTime == '' ||
+                ('clockOutTime' in existing() && existing().clockOutTime != '') ||
+                (incoming().clockOutFaceVerified == true && incoming().clockOutFaceMethod in ['enrolled_match', 'first_enrollment']) ||
+                (incoming().autoClosed == true && incoming().overtimeMinutes == 0 && (!('otMinutes' in incoming()) || incoming().otMinutes == 0)) ||
+                (isHRAdmin() && incoming().clockOutFaceMethod == 'hr_correction')
+              )
+              && (
+                !(incoming().status == 'on_break' && existing().status != 'on_break') ||
+                (
+                  incoming().activeBreakStart != '' &&
+                  (
+                    (incoming().breakInFaceVerified == true && incoming().breakInFaceMethod in ['enrolled_match', 'first_enrollment']) ||
+                    (isHRAdmin() && incoming().breakInFaceMethod == 'hr_correction')
+                  )
+                )
+              )
+              && (
+                !(existing().status == 'on_break' && incoming().status != 'on_break' && (!('clockOutTime' in incoming()) || incoming().clockOutTime == '')) ||
+                (
+                  incoming().activeBreakStart == '' &&
+                  (
+                    (incoming().breakOutFaceVerified == true && incoming().breakOutFaceMethod in ['enrolled_match', 'first_enrollment']) ||
+                    (isHRAdmin() && incoming().breakOutFaceMethod == 'hr_correction')
+                  )
+                )
+              )
+              && (
+                isHRAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'clockInTime', 'clockOutTime', 'activeBreakStart', 'breakDurationMinutes', 'breakLogs', 'totalWorkingMinutes',
+                  'overtimeMinutes', 'otMinutes', 'detectedOtMinutes', 'approvedOtMinutes', 'otStatus', 'otPayAmount',
+                  'otHourlyRate', 'otMultiplier', 'approvedBy', 'approvedByUid', 'approvedAt', 'otRejectionReason',
+                  'lateMinutes', 'earlyDepartureMinutes', 'status',
+                  'clockInFaceVerified', 'clockInFaceConfidence', 'clockInFaceMethod', 'clockInFaceNote', 'clockInVerifiedAt',
+                  'clockOutFaceVerified', 'clockOutFaceConfidence', 'clockOutFaceMethod', 'clockOutFaceNote', 'clockOutVerifiedAt',
+                  'breakInFaceVerified', 'breakInFaceConfidence', 'breakInFaceMethod', 'breakInFaceNote', 'breakInVerifiedAt', 'breakInProofId',
+                  'breakOutFaceVerified', 'breakOutFaceConfidence', 'breakOutFaceMethod', 'breakOutFaceNote', 'breakOutVerifiedAt', 'breakOutProofId',
+                  'selfieUrl', 'selfieStoragePath', 'selfieUploadedAt', 'selfieExpiresAt',
+                  'clockOutSelfieUrl', 'clockOutSelfieStoragePath', 'clockOutSelfieUploadedAt', 'clockOutSelfieExpiresAt',
+                  'selfieExpired',
+                  'autoClosed', 'autoClosedAt', 'autoCloseReason', 'hrReviewRequired', 'hrReviewedBy', 'hrReviewedAt',
+                  'notes', 'hrAdminUids', 'updatedAt'
+                ])
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(recordId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+
+        match /selfie_proofs/{proofId} {
+          allow get: if isValidId(companyId) && isValidId(recordId) && isValidSelfieProofId(proofId) && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && exists(/databases/$(database)/documents/companies/$(companyId)/attendance_records/$(recordId))
+              && (
+                isHRAdmin() ||
+                get(/databases/$(database)/documents/companies/$(companyId)/attendance_records/$(recordId)).data.employeeUid == request.auth.uid ||
+                get(/databases/$(database)/documents/companies/$(companyId)/attendance_records/$(recordId)).data.managerUid == request.auth.uid
+              )
+            )
+          );
+          allow list: if isSignedIn() && (
+            isAdminOrOwner() ||
+            resource.data.companyId == companyId ||
+            resource.data.employeeUid == request.auth.uid
+          );
+          allow create: if isValidId(companyId) && isValidId(recordId) && isValidSelfieProofId(proofId)
+            && isValidAttendanceSelfieProof(incoming(), companyId, recordId, proofId)
+            && incoming().createdAt == request.time
+            && (
+              isAdminOrOwner() ||
+              (
+                isSameCompany(companyId)
+                && isHRAdmin()
+                && existsAfter(/databases/$(database)/documents/companies/$(companyId)/attendance_records/$(recordId))
+              )
+            );
+          allow update: if isValidId(companyId) && isValidId(recordId) && isValidSelfieProofId(proofId)
+            && isValidAttendanceSelfieProof(incoming(), companyId, recordId, proofId)
+            && incoming().id == existing().id
+            && incoming().companyId == existing().companyId
+            && incoming().createdAt == existing().createdAt
+            && isAdminOrOwner();
+          allow delete: if isValidId(companyId) && isValidId(recordId) && isValidSelfieProofId(proofId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        }
+      }
+
+      match /face_profiles/{employeeId} {
+        allow get: if isValidId(companyId) && isValidId(employeeId) && (
+          isAdminOrOwner() || (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(employeeId)
+          && isValidFaceProfile(incoming(), companyId, employeeId)
+          && incoming().enrolledByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(employeeId)
+          && isValidFaceProfile(incoming(), companyId, employeeId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'employeeCode', 'employeeName', 'employeeUid', 'referenceImageDataUrl',
+                'enrollmentConfidence', 'enrolledByUid', 'enrolledByName', 'status', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(employeeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /attendance_corrections/{correctionId} {
+        allow get: if isValidId(companyId) && isValidId(correctionId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(correctionId)
+          && isValidAttendanceCorrection(incoming(), companyId, correctionId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && isHRAdmin()
+              && (
+                exists(/databases/$(database)/documents/companies/$(companyId)/attendance_records/$(incoming().attendanceRecordId)) ||
+                incoming().attendanceRecordId == incoming().employeeId + '_' + incoming().workDate
+              )
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(correctionId)
+          && isValidAttendanceCorrection(incoming(), companyId, correctionId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().attendanceRecordId == existing().attendanceRecordId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && existing().status == 'pending'
+              && isHRAdmin()
+              && incoming().status in ['approved', 'rejected']
+              && incoming().reviewedByUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'approvedClockOut', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(correctionId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /timesheets/{timesheetId} {
+        allow get: if isValidId(companyId) && isValidId(timesheetId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(timesheetId)
+          && isValidTimesheetEntry(incoming(), companyId, timesheetId)
+          && incoming().status in ['draft', 'submitted']
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(timesheetId)
+          && isValidTimesheetEntry(incoming(), companyId, timesheetId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              (
+                (
+                  existing().status in ['draft', 'rejected'] &&
+                  incoming().status in ['draft', 'submitted'] &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'workDate', 'weekKey', 'monthKey', 'projectName', 'taskTitle', 'hoursWorked', 'billable', 'notes', 'status', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['submitted', 'approved'] &&
+                  incoming().status == 'correction_requested' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'correctionReason', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['submitted', 'correction_requested'] &&
+                  incoming().status in ['approved', 'rejected', 'draft'] &&
+                  incoming().reviewedByUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'updatedAt'
+                  ])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(timesheetId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /leave_types/{leaveTypeId} {
+        allow get: if isValidId(companyId) && isValidId(leaveTypeId) && (isAdminOrOwner() || isSameCompany(companyId));
+        allow list: if isSignedIn() && (isAdminOrOwner() || resource.data.companyId == companyId);
+        allow create: if isValidId(companyId) && isValidId(leaveTypeId)
+          && isValidLeaveType(incoming(), companyId, leaveTypeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(leaveTypeId)
+          && isValidLeaveType(incoming(), companyId, leaveTypeId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'code', 'annualQuota', 'isPaid', 'requiresAttachment', 'description', 'hrAdminUids', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(leaveTypeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /leave_requests/{leaveId} {
+        allow get: if isValidId(companyId) && isValidId(leaveId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(leaveId)
+          && isValidLeaveRequest(incoming(), companyId, leaveId)
+          && incoming().status == 'pending_manager'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && isHRAdmin()
+              && existsAfter(/databases/$(database)/documents/companies/$(companyId)/leave_types/$(incoming().leaveTypeId))
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(leaveId)
+          && isValidLeaveRequest(incoming(), companyId, leaveId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              (
+                (
+                  existing().status == 'pending_manager' &&
+                  incoming().status in ['pending_hr', 'rejected'] &&
+                  incoming().managerReviewerUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'managerReviewerUid', 'managerReviewerName', 'rejectionReason', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['pending_manager', 'pending_hr'] &&
+                  incoming().status in ['approved', 'rejected'] &&
+                  incoming().hrReviewerUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'hrReviewerUid', 'hrReviewerName', 'rejectionReason', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['pending_manager', 'pending_hr'] &&
+                  incoming().status == 'cancelled' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(leaveId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /holidays/{holidayId} {
+        allow get: if isValidId(companyId) && isValidId(holidayId) && (isAdminOrOwner() || isSameCompany(companyId));
+        allow list: if isSignedIn() && (isAdminOrOwner() || resource.data.companyId == companyId);
+        allow create: if isValidId(companyId) && isValidId(holidayId)
+          && isValidHoliday(incoming(), companyId, holidayId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(holidayId)
+          && isValidHoliday(incoming(), companyId, holidayId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'date', 'type', 'location', 'isOptional', 'description', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(holidayId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(companyId) && isValidId(notificationId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().recipientUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.recipientUid == request.auth.uid ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(notificationId)
+          && isValidNotificationItem(incoming(), companyId, notificationId)
+          && incoming().isRead == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(notificationId)
+          && isValidNotificationItem(incoming(), companyId, notificationId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().recipientUid == existing().recipientUid
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && isHRAdmin()
+              && incoming().isRead == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(notificationId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /salary_structures/{structureId} {
+        allow get: if isValidId(companyId) && isValidId(structureId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow list: if isSignedIn() && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow create: if isValidId(companyId) && isValidId(structureId)
+          && isValidSalaryStructure(incoming(), companyId, structureId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(structureId)
+          && isValidSalaryStructure(incoming(), companyId, structureId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'code', 'basicPct', 'hraPct', 'allowancePct', 'overtimeEligible', 'otMultiplier',
+                'pfRatePct', 'esiRatePct', 'ptAmount', 'tdsRatePct', 'description',
+                'hrAdminUids', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(structureId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /payroll_runs/{runId} {
+        allow get: if isValidId(companyId) && isValidId(runId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow list: if isSignedIn() && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow create: if isValidId(companyId) && isValidId(runId)
+          && isValidPayrollRun(incoming(), companyId, runId)
+          && incoming().status in ['draft', 'in_review']
+          && incoming().generatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(runId)
+          && isValidPayrollRun(incoming(), companyId, runId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().monthKey == existing().monthKey
+          && incoming().generatedByUid == existing().generatedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              existing().status in ['draft', 'in_review']
+              && isHRAdmin()
+              && isSameCompany(companyId)
+              && (
+                (
+                  incoming().status in ['draft', 'in_review'] &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'employeeCount', 'totalGross', 'totalDeductions', 'totalNetPay',
+                    'totalEmployerPf', 'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled',
+                    'draftLinesJson', 'notes', 'hrAdminUids', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  incoming().status == 'finalized' &&
+                  incoming().finalizedByUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'employeeCount', 'totalGross', 'totalDeductions', 'totalNetPay',
+                    'totalEmployerPf', 'pfEnabled', 'esiEnabled', 'tdsEnabled', 'professionalTaxEnabled',
+                    'draftLinesJson', 'notes', 'finalizedByUid', 'finalizedByName',
+                    'hrAdminUids', 'updatedAt'
+                  ])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(runId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /payslips/{payslipId} {
+        allow get: if isValidId(companyId) && isValidId(payslipId) && (
+          isAdminOrOwner() ||
+          (isHRAdmin() && isSameCompany(companyId)) ||
+          (isSignedIn() && existing().employeeUid == request.auth.uid)
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          (isHRAdmin() && isSameCompany(companyId)) ||
+          resource.data.employeeUid == request.auth.uid
+        );
+        allow create: if isValidId(companyId) && isValidId(payslipId)
+          && isSignedIn()
+          && isValidPayslipRecord(incoming(), companyId, payslipId)
+          && incoming().status == 'finalized'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(payslipId)
+          && isSignedIn()
+          && isValidPayslipRecord(incoming(), companyId, payslipId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow delete: if isValidId(companyId) && isValidId(payslipId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /salary_advances/{advanceId} {
+        allow get: if isValidId(companyId) && isValidId(advanceId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow list: if isSignedIn() && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow create: if isValidId(companyId) && isValidId(advanceId)
+          && isValidSalaryAdvance(incoming(), companyId, advanceId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              incoming().status in ['pending', 'approved']
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(advanceId)
+          && isValidSalaryAdvance(incoming(), companyId, advanceId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              (
+                (
+                  existing().status == 'pending' &&
+                  incoming().status in ['approved', 'rejected'] &&
+                  incoming().approvedByUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'approvedByUid', 'approvedByName', 'rejectionReason', 'hrAdminUids', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status == 'approved' &&
+                  incoming().status == 'deducted' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'deductedPayrollRunId', 'hrAdminUids', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status == 'deducted' &&
+                  incoming().status == 'approved' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'deductedPayrollRunId', 'hrAdminUids', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status == 'pending' &&
+                  incoming().status == 'cancelled' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(advanceId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /performance_goals/{goalId} {
+        allow get: if isValidId(companyId) && isValidId(goalId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(goalId)
+          && isValidPerformanceGoal(incoming(), companyId, goalId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(goalId)
+          && isValidPerformanceGoal(incoming(), companyId, goalId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'cycleLabel', 'title', 'category', 'metricTarget', 'weightPct',
+                'progressPct', 'dueDate', 'status', 'notes', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(goalId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /performance_reviews/{reviewId} {
+        allow get: if isValidId(companyId) && isValidId(reviewId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(reviewId)
+          && isValidPerformanceReview(incoming(), companyId, reviewId)
+          && incoming().status in ['self_pending', 'manager_review']
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(reviewId)
+          && isValidPerformanceReview(incoming(), companyId, reviewId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              (
+                (
+                  existing().status == 'self_pending' &&
+                  incoming().status in ['self_pending', 'manager_review'] &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'selfSummary', 'selfRating', 'developmentPlan', 'status', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['self_pending', 'manager_review'] &&
+                  incoming().status in ['manager_review', 'completed'] &&
+                  incoming().reviewerUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'managerFeedback', 'managerRating', 'developmentPlan',
+                    'reviewerUid', 'reviewerName', 'status', 'updatedAt'
+                  ])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(reviewId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /expense_claims/{claimId} {
+        allow get: if isValidId(companyId) && isValidId(claimId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid || existing().managerUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.managerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(claimId)
+          && isValidExpenseClaim(incoming(), companyId, claimId)
+          && incoming().status == 'pending_manager'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(claimId)
+          && isValidExpenseClaim(incoming(), companyId, claimId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId) &&
+              isHRAdmin() &&
+              (
+                (
+                  existing().status == 'pending_manager' &&
+                  incoming().status in ['pending_hr', 'rejected'] &&
+                  incoming().managerReviewerUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'managerReviewerUid', 'managerReviewerName', 'rejectionReason', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['pending_manager', 'pending_hr'] &&
+                  incoming().status in ['approved', 'reimbursed', 'rejected'] &&
+                  incoming().hrReviewerUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'hrReviewerUid', 'hrReviewerName', 'rejectionReason', 'reimbursedRef', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status == 'approved' &&
+                  incoming().status == 'reimbursed' &&
+                  incoming().hrReviewerUid == request.auth.uid &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'hrReviewerUid', 'hrReviewerName', 'reimbursedRef', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  existing().status in ['pending_manager', 'pending_hr'] &&
+                  incoming().status == 'cancelled' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(claimId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /employee_documents/{docId} {
+        allow get: if isValidId(companyId) && isValidId(docId) && (
+          isAdminOrOwner() || (isSameCompany(companyId) && (isHRAdmin() || existing().employeeUid == request.auth.uid))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          resource.data.employeeUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids)
+        );
+        allow create: if isValidId(companyId) && isValidId(docId)
+          && isValidEmployeeDocument(incoming(), companyId, docId)
+          && incoming().uploadedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(docId)
+          && isValidEmployeeDocument(incoming(), companyId, docId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().uploadedByUid == existing().uploadedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && isHRAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'category', 'fileName', 'fileMimeType', 'fileSizeKb',
+                'documentUrl', 'storageType', 'storageProvider', 'storageLocation', 'hasStoredFile',
+                'issueDate', 'expiryDate', 'notes', 'status', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(docId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+
+        match /file_content/{contentId} {
+          allow get: if isValidId(companyId) && isValidId(docId) && isValidId(contentId) && (
+            isAdminOrOwner() ||
+            (
+              isSameCompany(companyId)
+              && exists(/databases/$(database)/documents/companies/$(companyId)/employee_documents/$(docId))
+              && (isHRAdmin() || get(/databases/$(database)/documents/companies/$(companyId)/employee_documents/$(docId)).data.employeeUid == request.auth.uid)
+            )
+          );
+          allow list: if isSignedIn() && (isAdminOrOwner() || resource.data.companyId == companyId);
+          allow create: if isValidId(companyId) && isValidId(docId) && isValidId(contentId)
+            && isValidEmployeeDocumentContent(incoming(), companyId, docId, contentId)
+            && incoming().uploadedByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (
+              isAdminOrOwner() ||
+              (
+                isSameCompany(companyId)
+                && isHRAdmin()
+                && existsAfter(/databases/$(database)/documents/companies/$(companyId)/employee_documents/$(docId))
+              )
+            );
+          allow update: if isValidId(companyId) && isValidId(docId) && isValidId(contentId)
+            && isValidEmployeeDocumentContent(incoming(), companyId, docId, contentId)
+            && incoming().id == existing().id
+            && incoming().companyId == existing().companyId
+            && incoming().documentId == existing().documentId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              isAdminOrOwner() ||
+              (
+                isSameCompany(companyId)
+                && isHRAdmin()
+                && exists(/databases/$(database)/documents/companies/$(companyId)/employee_documents/$(docId))
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fileName', 'fileMimeType', 'fileSizeKb', 'dataUrl', 'uploadedByUid', 'updatedAt'
+                ])
+              )
+            );
+          allow delete: if isValidId(companyId) && isValidId(docId) && isValidId(contentId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        }
+      }
+
+      match /hr_letters/{letterId} {
+        allow get: if isValidId(companyId) && isValidId(letterId) && (
+          isAdminOrOwner() ||
+          (isSameCompany(companyId) && (isHRAdmin() || (existing().employeeUid == request.auth.uid && existing().employeeUid != '')))
+        );
+        allow list: if isSignedIn() && (
+          isAdminOrOwner() ||
+          resource.data.companyId == companyId ||
+          resource.data.companyOwnerUid == request.auth.uid ||
+          (resource.data.hrAdminUids is list && request.auth.uid in resource.data.hrAdminUids) ||
+          resource.data.employeeUid == request.auth.uid
+        );
+        allow create: if isValidId(companyId) && isValidId(letterId)
+          && isValidHrLetter(incoming(), companyId, letterId)
+          && incoming().issuedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if isValidId(companyId) && isValidId(letterId)
+          && isValidHrLetter(incoming(), companyId, letterId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().companyOwnerUid == existing().companyOwnerUid
+          && incoming().employeeId == existing().employeeId
+          && incoming().issuedByUid == existing().issuedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdminOrOwner() ||
+            (
+              isHRAdmin()
+              && isSameCompany(companyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'letterType', 'referenceNumber', 'issueDate', 'companyName', 'companyAddress',
+                'email', 'joiningDate', 'subject', 'bodyText', 'includeSalaryTable',
+                'salaryStructureName', 'currency', 'basicMonthly', 'hraMonthly',
+                'allowancesMonthly', 'grossMonthly', 'netMonthly', 'annualCtc',
+                'signatoryName', 'signatoryTitle', 'hrAdminUids', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(letterId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+      }
+
+      match /audit_logs/{logId} {
+        allow get: if isValidId(companyId) && isValidId(logId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow list: if isSignedIn() && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow create: if isValidId(companyId) && isValidId(logId)
+          && isValidAuditLog(incoming(), companyId)
+          && incoming().createdAt == request.time
+          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+        allow update: if false;
+        allow delete: if isValidId(companyId) && isValidId(logId) && isAdminOrOwner();
+      }
+    }
+  }
+}

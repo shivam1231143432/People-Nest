@@ -1,0 +1,1380 @@
+{
+  "entities": {
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Trusted Super Admin registry keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the Super Admin."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified email address of the Super Admin."
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID or bootstrap marker that granted admin status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, assigned company, and RBAC role without sensitive contact PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "HR_ADMIN", "MANAGER", "EMPLOYEE"]
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "jobTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "companyId",
+        "companyOwnerUid",
+        "role",
+        "department",
+        "jobTitle",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document containing user email, phone, and address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "emergencyContact": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "RoleDefinition": {
+      "title": "RoleDefinition",
+      "description": "Role-based access control definition and module permission matrix.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "HR_ADMIN", "MANAGER", "EMPLOYEE"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 240
+        },
+        "permissions": {
+          "type": "array",
+          "description": "Bounded list of permission keys (max 25)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "label", "description", "permissions", "updatedBy", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Organization tenant profile and global policy configuration.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "workingDays": {
+          "type": "array",
+          "description": "Bounded list of working days (max 7)."
+        },
+        "officeStartTime": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "maxLength": 5
+        },
+        "officeEndTime": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "maxLength": 5
+        },
+        "overtimeMultiplier": {
+          "type": "number"
+        },
+        "payrollCurrency": {
+          "type": "string",
+          "enum": ["INR", "USD", "EUR", "GBP"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "address",
+        "workingDays",
+        "officeStartTime",
+        "officeEndTime",
+        "overtimeMultiplier",
+        "payrollCurrency",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Operational HR policy thresholds for attendance, leave, payroll, and notifications.",
+      "type": "object",
+      "properties": {
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lateGraceMinutes": { "type": "number" },
+        "annualCasualLeaveDays": { "type": "number" },
+        "annualSickLeaveDays": { "type": "number" },
+        "annualEarnedLeaveDays": { "type": "number" },
+        "pfEnabled": { "type": "boolean" },
+        "esiEnabled": { "type": "boolean" },
+        "tdsEnabled": { "type": "boolean" },
+        "professionalTaxEnabled": { "type": "boolean" },
+        "notifyBirthdayDaysBefore": { "type": "number" },
+        "notifyDocumentExpiryDaysBefore": { "type": "number" },
+        "officeLatitude": { "type": "number" },
+        "officeLongitude": { "type": "number" },
+        "officeGeofenceRadiusMeters": { "type": "number" },
+        "enforceOfficeGeofence": { "type": "boolean" },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId",
+        "lateGraceMinutes",
+        "annualCasualLeaveDays",
+        "annualSickLeaveDays",
+        "annualEarnedLeaveDays",
+        "pfEnabled",
+        "esiEnabled",
+        "tdsEnabled",
+        "professionalTaxEnabled",
+        "notifyBirthdayDaysBefore",
+        "notifyDocumentExpiryDaysBefore",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Organizational department unit with assigned department manager.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 240 },
+        "managerEmployeeId": { "type": "string", "maxLength": 128 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "name", "code", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Designation": {
+      "title": "Designation",
+      "description": "Standardized job title and reporting hierarchy definition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "reportsToDesignationId": { "type": "string", "maxLength": 128 },
+        "reportsToTitle": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "title", "code", "gradeLevel", "departmentId", "departmentName", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "EmployeeDirectory": {
+      "title": "EmployeeDirectory",
+      "description": "Workforce profile excluding sensitive PII, salary, and banking credentials.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 512 },
+        "gender": { "type": "string", "enum": ["Female", "Male", "Non-Binary", "Prefer not to say"] },
+        "joiningDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "birthMonthDay": { "type": "string", "pattern": "^\\d{2}-\\d{2}$", "maxLength": 5 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "designationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designationTitle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "managerId": { "type": "string", "maxLength": 128 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "employmentType": { "type": "string", "enum": ["Full-Time", "Part-Time", "Contract", "Intern"] },
+        "employmentStatus": { "type": "string", "enum": ["active", "inactive"] },
+        "workLocation": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeCode", "fullName", "gender",
+        "joiningDate", "departmentId", "departmentName", "designationId", "designationTitle",
+        "employmentType", "employmentStatus", "workLocation", "createdAt", "updatedAt"
+      ]
+    },
+    "EmployeePersonalPII": {
+      "title": "EmployeePersonalPII",
+      "description": "PII-isolated personal contact record for an employee.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "dateOfBirth": { "type": "string", "maxLength": 10 },
+        "address": { "type": "string", "maxLength": 240 },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "companyId", "email", "updatedBy", "updatedAt"]
+    },
+    "EmployeePayrollBank": {
+      "title": "EmployeePayrollBank",
+      "description": "Strictly restricted salary structure and banking details accessible only to HR Admin and Super Admin.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "basicSalary": { "type": "number" },
+        "hra": { "type": "number" },
+        "otherAllowances": { "type": "number" },
+        "ctcAnnual": { "type": "number" },
+        "bankName": { "type": "string", "maxLength": 100 },
+        "accountNumber": { "type": "string", "maxLength": 36 },
+        "ifscCode": { "type": "string", "maxLength": 20 },
+        "panNumber": { "type": "string", "maxLength": 20 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "employeeId", "companyId", "basicSalary", "hra", "otherAllowances", "ctcAnnual", "updatedBy", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and administrative audit trail.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["SUPER_ADMIN", "HR_ADMIN", "MANAGER", "EMPLOYEE"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetCollection": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId", "companyOwnerUid", "actorUid", "actorName", "actorRole", "action", "targetCollection", "targetId", "summary", "createdAt"
+      ]
+    },
+    "ShiftTemplate": {
+      "title": "ShiftTemplate",
+      "description": "Standard or rotational shift schedule with start/end timings and break allowances.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "managerUids": { "type": "array", "description": "Bounded list of Manager UIDs (max 10)." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "startTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "endTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "breakMinutes": { "type": "number" },
+        "isRotational": { "type": "boolean" },
+        "rotationCycle": { "type": "string", "enum": ["None", "Weekly", "Bi-Weekly", "Monthly"] },
+        "workingDays": { "type": "array", "description": "Bounded list of scheduled working days (max 7)." },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "managerUids", "name", "code",
+        "startTime", "endTime", "breakMinutes", "isRotational", "rotationCycle", "workingDays",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "ShiftAssignment": {
+      "title": "ShiftAssignment",
+      "description": "Employee or department shift allocation with rotational and chronological history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "scope": { "type": "string", "enum": ["employee", "department"] },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "employeeName": { "type": "string", "maxLength": 120 },
+        "employeeUid": { "type": "string", "maxLength": 128 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shiftId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shiftName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shiftStartTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "shiftEndTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "breakMinutes": { "type": "number" },
+        "isRotational": { "type": "boolean" },
+        "rotationPattern": { "type": "string", "enum": ["Standard", "Weekly Rotation", "Bi-Weekly Rotation"] },
+        "effectiveFrom": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "effectiveTo": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "assignedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "scope", "departmentId", "departmentName",
+        "shiftId", "shiftName", "shiftStartTime", "shiftEndTime", "breakMinutes", "isRotational",
+        "rotationPattern", "effectiveFrom", "status", "assignedByUid", "assignedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Single daily attendance session per employee keyed deterministically to prevent overlapping sessions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "workDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "shiftName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "scheduledStartTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "scheduledEndTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "scheduledMinutes": { "type": "number" },
+        "clockInTime": { "type": "string", "maxLength": 5 },
+        "clockOutTime": { "type": "string", "maxLength": 5 },
+        "activeBreakStart": { "type": "string", "maxLength": 5 },
+        "breakDurationMinutes": { "type": "number" },
+        "breakLogs": {
+          "type": "array",
+          "description": "Bounded list of daily break sessions (max 12), each tracking label, start/end times, duration, and selfie proof IDs.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "startTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+              "endTime": { "type": "string", "maxLength": 5 },
+              "durationMinutes": { "type": "number" },
+              "breakInProofId": { "type": "string", "maxLength": 48 },
+              "breakOutProofId": { "type": "string", "maxLength": 48 },
+              "breakInConfidence": { "type": "number" },
+              "breakOutConfidence": { "type": "number" }
+            },
+            "required": [
+              "id", "label", "startTime", "endTime", "durationMinutes",
+              "breakInProofId", "breakOutProofId", "breakInConfidence", "breakOutConfidence"
+            ]
+          }
+        },
+        "totalWorkingMinutes": { "type": "number" },
+        "overtimeMinutes": { "type": "number" },
+        "detectedOtMinutes": { "type": "number" },
+        "approvedOtMinutes": { "type": "number" },
+        "otStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "otPayAmount": { "type": "number" },
+        "otHourlyRate": { "type": "number" },
+        "otMultiplier": { "type": "number" },
+        "approvedBy": { "type": "string", "maxLength": 120 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "maxLength": 40 },
+        "otRejectionReason": { "type": "string", "maxLength": 240 },
+        "lateMinutes": { "type": "number" },
+        "earlyDepartureMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["clocked_in", "on_break", "present", "late", "half_day", "absent"] },
+        "clockInFaceVerified": { "type": "boolean" },
+        "clockInFaceConfidence": { "type": "number" },
+        "clockInFaceMethod": { "type": "string", "enum": ["enrolled_match", "first_enrollment", "hr_correction"] },
+        "clockInFaceNote": { "type": "string", "maxLength": 160 },
+        "clockInVerifiedAt": { "type": "string", "maxLength": 40 },
+        "clockOutFaceVerified": { "type": "boolean" },
+        "clockOutFaceConfidence": { "type": "number" },
+        "clockOutFaceMethod": { "type": "string", "enum": ["enrolled_match", "first_enrollment", "hr_correction"] },
+        "clockOutFaceNote": { "type": "string", "maxLength": 160 },
+        "clockOutVerifiedAt": { "type": "string", "maxLength": 40 },
+        "breakInFaceVerified": { "type": "boolean" },
+        "breakInFaceConfidence": { "type": "number" },
+        "breakInFaceMethod": { "type": "string", "enum": ["enrolled_match", "first_enrollment", "hr_correction"] },
+        "breakInFaceNote": { "type": "string", "maxLength": 160 },
+        "breakInVerifiedAt": { "type": "string", "maxLength": 40 },
+        "breakInProofId": { "type": "string", "maxLength": 48 },
+        "breakOutFaceVerified": { "type": "boolean" },
+        "breakOutFaceConfidence": { "type": "number" },
+        "breakOutFaceMethod": { "type": "string", "enum": ["enrolled_match", "first_enrollment", "hr_correction"] },
+        "breakOutFaceNote": { "type": "string", "maxLength": 160 },
+        "breakOutVerifiedAt": { "type": "string", "maxLength": 40 },
+        "breakOutProofId": { "type": "string", "maxLength": 48 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "otMinutes": { "type": "number" },
+        "autoClosed": { "type": "boolean" },
+        "autoClosedAt": { "type": "string", "maxLength": 40 },
+        "autoCloseReason": { "type": "string", "maxLength": 240 },
+        "hrReviewRequired": { "type": "boolean" },
+        "hrReviewedBy": { "type": "string", "maxLength": 120 },
+        "hrReviewedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode", "employeeName",
+        "employeeUid", "departmentId", "departmentName", "workDate", "shiftName", "scheduledStartTime",
+        "scheduledEndTime", "scheduledMinutes", "breakDurationMinutes", "totalWorkingMinutes",
+        "overtimeMinutes", "lateMinutes", "earlyDepartureMinutes", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "AttendanceCorrection": {
+      "title": "AttendanceCorrection",
+      "description": "Employee correction request for an attendance record with Manager/HR approval workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "attendanceRecordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "workDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "requestedClockIn": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "requestedClockOut": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "requestedBreakMinutes": { "type": "number" },
+        "reason": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "requestType": { "type": "string", "enum": ["standard", "out_of_zone_clock_out"] },
+        "approvedClockOut": { "type": "string", "maxLength": 5 },
+        "outOfZoneGpsLat": { "type": "number" },
+        "outOfZoneGpsLng": { "type": "number" },
+        "outOfZoneDistanceMeters": { "type": "number" },
+        "geofenceRadiusMeters": { "type": "number" },
+        "outOfZoneSelfieDataUrl": { "type": "string", "maxLength": 120000 },
+        "outOfZoneFaceVerified": { "type": "boolean" },
+        "outOfZoneFaceConfidence": { "type": "number" },
+        "outOfZoneCapturedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "attendanceRecordId", "employeeId",
+        "employeeCode", "employeeName", "employeeUid", "departmentName", "workDate",
+        "requestedClockIn", "requestedClockOut", "requestedBreakMinutes", "reason", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "TimesheetEntry": {
+      "title": "TimesheetEntry",
+      "description": "Project and deliverable time log entry supporting daily, weekly, and monthly approval workflows.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "workDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "weekKey": { "type": "string", "minLength": 6, "maxLength": 12 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "projectName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "taskTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "hoursWorked": { "type": "number" },
+        "billable": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["draft", "submitted", "approved", "rejected", "correction_requested"] },
+        "correctionReason": { "type": "string", "maxLength": 240 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode", "employeeName",
+        "employeeUid", "departmentName", "workDate", "weekKey", "monthKey", "projectName", "taskTitle",
+        "hoursWorked", "billable", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "LeaveType": {
+      "title": "LeaveType",
+      "description": "Configurable leave category with annual quota, pay policy, and attachment requirement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "annualQuota": { "type": "number" },
+        "isPaid": { "type": "boolean" },
+        "requiresAttachment": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "name", "code", "annualQuota",
+        "isPaid", "requiresAttachment", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee leave application supporting Manager and HR two-stage approval workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "leaveTypeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leaveTypeCode": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "leaveTypeName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "isPaid": { "type": "boolean" },
+        "startDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "endDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "totalDays": { "type": "number" },
+        "reason": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "attachmentUrl": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["pending_manager", "pending_hr", "approved", "rejected", "cancelled"] },
+        "managerReviewerUid": { "type": "string", "maxLength": 128 },
+        "managerReviewerName": { "type": "string", "maxLength": 120 },
+        "hrReviewerUid": { "type": "string", "maxLength": 128 },
+        "hrReviewerName": { "type": "string", "maxLength": 120 },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode", "employeeName",
+        "employeeUid", "departmentId", "departmentName", "leaveTypeId", "leaveTypeCode", "leaveTypeName",
+        "isPaid", "startDate", "endDate", "totalDays", "reason", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Holiday": {
+      "title": "Holiday",
+      "description": "Company public, regional, or optional holiday calendar entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "type": { "type": "string", "enum": ["National", "Regional", "Company"] },
+        "location": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "isOptional": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "name", "date", "type",
+        "location", "isOptional", "createdAt", "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Targeted operational alert for leave decisions, milestones, document expiries, and HR broadcasts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["leave", "attendance", "milestone", "document", "system"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "targetModule": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "isRead": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "recipientUid", "category",
+        "title", "message", "targetModule", "isRead", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "SalaryStructure": {
+      "title": "SalaryStructure",
+      "description": "Reusable compensation structure template defining Basic, HRA, allowances, and Indian statutory rate parameters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "basicPct": { "type": "number" },
+        "hraPct": { "type": "number" },
+        "allowancePct": { "type": "number" },
+        "overtimeEligible": { "type": "boolean" },
+        "otMultiplier": { "type": "number" },
+        "pfRatePct": { "type": "number" },
+        "esiRatePct": { "type": "number" },
+        "ptAmount": { "type": "number" },
+        "tdsRatePct": { "type": "number" },
+        "description": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "name", "code", "basicPct",
+        "hraPct", "allowancePct", "overtimeEligible", "pfRatePct", "esiRatePct", "ptAmount",
+        "tdsRatePct", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "PayrollRun": {
+      "title": "PayrollRun",
+      "description": "Monthly payroll processing cycle supporting draft/review adjustments and immutable finalization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "payPeriodLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "status": { "type": "string", "enum": ["draft", "in_review", "finalized"] },
+        "employeeCount": { "type": "number" },
+        "totalGross": { "type": "number" },
+        "totalDeductions": { "type": "number" },
+        "totalNetPay": { "type": "number" },
+        "totalEmployerPf": { "type": "number" },
+        "pfEnabled": { "type": "boolean" },
+        "esiEnabled": { "type": "boolean" },
+        "tdsEnabled": { "type": "boolean" },
+        "professionalTaxEnabled": { "type": "boolean" },
+        "draftLinesJson": { "type": "string", "minLength": 2, "maxLength": 200000 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "generatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "generatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "finalizedByUid": { "type": "string", "maxLength": 128 },
+        "finalizedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "monthKey", "payPeriodLabel",
+        "currency", "status", "employeeCount", "totalGross", "totalDeductions", "totalNetPay",
+        "totalEmployerPf", "pfEnabled", "esiEnabled", "tdsEnabled", "professionalTaxEnabled",
+        "draftLinesJson", "generatedByUid", "generatedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "PayslipRecord": {
+      "title": "PayslipRecord",
+      "description": "Finalized monthly employee payslip containing itemized earnings, statutory deductions, and net disbursement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "payrollRunId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "payPeriodLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "designationTitle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "bankName": { "type": "string", "maxLength": 100 },
+        "maskedAccountNumber": { "type": "string", "maxLength": 36 },
+        "workingDays": { "type": "number" },
+        "paidDays": { "type": "number" },
+        "unpaidLeaveDays": { "type": "number" },
+        "overtimeHours": { "type": "number" },
+        "basicPay": { "type": "number" },
+        "hraPay": { "type": "number" },
+        "otherAllowances": { "type": "number" },
+        "overtimePay": { "type": "number" },
+        "bonusPay": { "type": "number" },
+        "reimbursementPay": { "type": "number" },
+        "grossPay": { "type": "number" },
+        "pfEmployee": { "type": "number" },
+        "esiEmployee": { "type": "number" },
+        "professionalTax": { "type": "number" },
+        "tdsTax": { "type": "number" },
+        "lopDeduction": { "type": "number" },
+        "otherDeductions": { "type": "number" },
+        "totalDeductions": { "type": "number" },
+        "employerPf": { "type": "number" },
+        "netPay": { "type": "number" },
+        "status": { "type": "string", "enum": ["finalized"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "payrollRunId", "monthKey",
+        "payPeriodLabel", "currency", "employeeId", "employeeCode", "employeeName",
+        "departmentName", "designationTitle", "workingDays", "paidDays", "unpaidLeaveDays",
+        "overtimeHours", "basicPay", "hraPay", "otherAllowances", "overtimePay", "bonusPay",
+        "grossPay", "pfEmployee", "esiEmployee", "professionalTax", "tdsTax", "lopDeduction",
+        "otherDeductions", "totalDeductions", "employerPf", "netPay", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "PerformanceGoal": {
+      "title": "PerformanceGoal",
+      "description": "Employee OKRs, KPIs, and development goals with progress and weightage tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "cycleLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["OKR", "KPI", "Development"] },
+        "metricTarget": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "weightPct": { "type": "number" },
+        "progressPct": { "type": "number" },
+        "dueDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["not_started", "on_track", "at_risk", "completed"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "employeeUid", "departmentId", "departmentName", "cycleLabel", "title",
+        "category", "metricTarget", "weightPct", "progressPct", "dueDate", "status", "createdByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PerformanceReview": {
+      "title": "PerformanceReview",
+      "description": "Structured employee appraisal review cycle with self-evaluation, manager rating, and IDP.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "cycleLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "selfSummary": { "type": "string", "maxLength": 500 },
+        "selfRating": { "type": "number" },
+        "managerFeedback": { "type": "string", "maxLength": 500 },
+        "managerRating": { "type": "number" },
+        "developmentPlan": { "type": "string", "maxLength": 400 },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["self_pending", "manager_review", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "employeeUid", "departmentId", "departmentName", "cycleLabel",
+        "selfRating", "managerRating", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "ExpenseClaim": {
+      "title": "ExpenseClaim",
+      "description": "Employee reimbursement claims with receipt metadata and dual Manager/HR Finance approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "departmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "expenseDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "category": { "type": "string", "enum": ["Travel", "Meals", "Software", "Equipment", "Accommodation", "Client", "Other"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "amount": { "type": "number" },
+        "merchant": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "receiptName": { "type": "string", "maxLength": 160 },
+        "receiptUrl": { "type": "string", "maxLength": 512 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending_manager", "pending_hr", "approved", "reimbursed", "rejected", "cancelled"] },
+        "managerReviewerUid": { "type": "string", "maxLength": 128 },
+        "managerReviewerName": { "type": "string", "maxLength": 120 },
+        "hrReviewerUid": { "type": "string", "maxLength": 128 },
+        "hrReviewerName": { "type": "string", "maxLength": 120 },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "reimbursedRef": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "employeeUid", "departmentId", "departmentName", "expenseDate", "category",
+        "title", "currency", "amount", "merchant", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "EmployeeDocument": {
+      "title": "EmployeeDocument",
+      "description": "Access-controlled HR and employee compliance documents with expiry alerts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Offer Letter", "Employment Contract", "ID Proof", "Tax & Compliance", "Certificate", "Policy Acknowledgment"] },
+        "fileName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "fileMimeType": { "type": "string", "maxLength": 100 },
+        "fileSizeKb": { "type": "number" },
+        "documentUrl": { "type": "string", "maxLength": 512 },
+        "storageType": { "type": "string", "enum": ["in_app_vault", "cloud_link", "physical_archive"] },
+        "storageProvider": { "type": "string", "maxLength": 40 },
+        "storageLocation": { "type": "string", "maxLength": 200 },
+        "hasStoredFile": { "type": "boolean" },
+        "issueDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "expiryDate": { "type": "string", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "employeeUid", "departmentName", "title", "category", "fileName",
+        "fileSizeKb", "issueDate", "status", "uploadedByUid", "uploadedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "EmployeeDocumentContent": {
+      "title": "EmployeeDocumentContent",
+      "description": "Isolated file payload stored inside the in-app document vault subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "documentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "fileMimeType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "fileSizeKb": { "type": "number" },
+        "dataUrl": { "type": "string", "minLength": 10, "maxLength": 920000 },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "documentId", "fileName", "fileMimeType", "fileSizeKb",
+        "dataUrl", "uploadedByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "SalaryAdvance": {
+      "title": "SalaryAdvance",
+      "description": "Pre-salary employee cash advances automatically recovered in the designated monthly payroll run and payslip.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "amount": { "type": "number" },
+        "advanceDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "repaymentMonthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["pending", "approved", "deducted", "rejected", "cancelled"] },
+        "deductedPayrollRunId": { "type": "string", "maxLength": 128 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "departmentName", "currency", "amount", "advanceDate", "repaymentMonthKey",
+        "reason", "status", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "FaceProfile": {
+      "title": "FaceProfile",
+      "description": "Enrolled employee facial reference photo used for mandatory clock-in and clock-out biometric verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "maxLength": 128 },
+        "referenceImageDataUrl": { "type": "string", "minLength": 30, "maxLength": 120000 },
+        "enrollmentConfidence": { "type": "number" },
+        "enrolledByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enrolledByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "reset"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "referenceImageDataUrl", "enrollmentConfidence", "enrolledByUid",
+        "enrolledByName", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "AttendanceSelfieProof": {
+      "title": "AttendanceSelfieProof",
+      "description": "Immutable selfie capture proof archived for a verified attendance clock-in, break, or clock-out.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^(clock_in|clock_out|break_in_[0-9]{10,16}|break_out_[0-9]{10,16})$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "attendanceRecordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proofType": { "type": "string", "enum": ["clock_in", "clock_out", "break_in", "break_out"] },
+        "verified": { "type": "boolean" },
+        "confidence": { "type": "number" },
+        "method": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "capturedAt": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "distanceMeters": { "type": "number" },
+        "geofenceRadiusMeters": { "type": "number" },
+        "geofenceVerified": { "type": "boolean" },
+        "selfieDataUrl": { "type": "string", "minLength": 30, "maxLength": 120000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "attendanceRecordId", "employeeId",
+        "employeeUid", "proofType", "verified", "confidence", "method", "reason", "capturedAt",
+        "selfieDataUrl", "createdAt"
+      ]
+    },
+    "HrLetter": {
+      "title": "HrLetter",
+      "description": "Generated official HR letters (Offer, Appointment, Increment, Experience/Relieving, Warning) with snapshot compensation details and editable body for re-opening and A4 PDF download.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hrAdminUids": { "type": "array", "description": "Bounded list of HR Admin UIDs (max 10)." },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "employeeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "employeeUid": { "type": "string", "maxLength": 128 },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "designationTitle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "joiningDate": { "type": "string", "maxLength": 16 },
+        "letterType": {
+          "type": "string",
+          "enum": [
+            "Offer Letter",
+            "Appointment Letter",
+            "Increment Letter",
+            "Experience & Relieving Letter",
+            "Warning Letter"
+          ]
+        },
+        "referenceNumber": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "issueDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "companyAddress": { "type": "string", "maxLength": 240 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "bodyText": { "type": "string", "minLength": 10, "maxLength": 10000 },
+        "includeSalaryTable": { "type": "boolean" },
+        "salaryStructureName": { "type": "string", "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "basicMonthly": { "type": "number" },
+        "hraMonthly": { "type": "number" },
+        "allowancesMonthly": { "type": "number" },
+        "grossMonthly": { "type": "number" },
+        "netMonthly": { "type": "number" },
+        "annualCtc": { "type": "number" },
+        "signatoryName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "signatoryTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "issuedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issuedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "companyId", "companyOwnerUid", "hrAdminUids", "employeeId", "employeeCode",
+        "employeeName", "departmentName", "designationTitle", "letterType", "referenceNumber",
+        "issueDate", "companyName", "subject", "bodyText", "includeSalaryTable", "currency",
+        "basicMonthly", "hraMonthly", "allowancesMonthly", "grossMonthly", "netMonthly",
+        "annualCtc", "signatoryName", "signatoryTitle", "issuedByUid", "issuedByName",
+        "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Trusted Super Admin registry for RBAC rule evaluation."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user role, company binding, and work profile."
+    },
+    "/users/{uid}/private/contact": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "PII-isolated private contact record readable only by owner or Super/HR Admin."
+    },
+    "/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/RoleDefinition" },
+      "description": "Enterprise RBAC role definitions and permission allowlists."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Company tenant profile and working-hour configuration."
+    },
+    "/companies/{companyId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Company-level HR, leave, attendance, and Indian statutory payroll policies."
+    },
+    "/companies/{companyId}/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Company departments and assigned department managers."
+    },
+    "/companies/{companyId}/designations/{designationId}": {
+      "schema": { "$ref": "#/entities/Designation" },
+      "description": "Job titles, grade levels, and reporting hierarchy definitions."
+    },
+    "/companies/{companyId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/EmployeeDirectory" },
+      "description": "Workforce employee directory excluding restricted PII and compensation."
+    },
+    "/companies/{companyId}/employees/{employeeId}/restricted/personal": {
+      "schema": { "$ref": "#/entities/EmployeePersonalPII" },
+      "description": "PII-isolated contact and emergency information for an employee."
+    },
+    "/companies/{companyId}/employees/{employeeId}/restricted/payroll": {
+      "schema": { "$ref": "#/entities/EmployeePayrollBank" },
+      "description": "Restricted salary structure and banking details for HR and Super Admin only."
+    },
+    "/companies/{companyId}/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/ShiftTemplate" },
+      "description": "Company shift schedules with timing, breaks, and rotational settings."
+    },
+    "/companies/{companyId}/shift_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ShiftAssignment" },
+      "description": "Employee and department shift allocations and chronological shift history."
+    },
+    "/companies/{companyId}/attendance_records/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily attendance records keyed per employee and date to block overlapping sessions."
+    },
+    "/companies/{companyId}/attendance_records/{recordId}/selfie_proofs/{proofId}": {
+      "schema": { "$ref": "#/entities/AttendanceSelfieProof" },
+      "description": "On-demand archived clock-in and clock-out verification selfie captures."
+    },
+    "/companies/{companyId}/face_profiles/{employeeId}": {
+      "schema": { "$ref": "#/entities/FaceProfile" },
+      "description": "Enrolled facial reference portraits for mandatory attendance biometric matching."
+    },
+    "/companies/{companyId}/attendance_corrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/AttendanceCorrection" },
+      "description": "Attendance correction requests with Manager/HR review status."
+    },
+    "/companies/{companyId}/timesheets/{timesheetId}": {
+      "schema": { "$ref": "#/entities/TimesheetEntry" },
+      "description": "Project and task timesheet entries with submission, approval, and correction workflows."
+    },
+    "/companies/{companyId}/leave_types/{leaveTypeId}": {
+      "schema": { "$ref": "#/entities/LeaveType" },
+      "description": "Configurable leave categories and annual quota allowances."
+    },
+    "/companies/{companyId}/leave_requests/{leaveId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Employee leave applications with Manager and HR multi-stage approval workflow."
+    },
+    "/companies/{companyId}/holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/Holiday" },
+      "description": "Company holiday calendar entries across National, Regional, and Company events."
+    },
+    "/companies/{companyId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Persistent user-scoped alerts for leave decisions, milestones, and HR updates."
+    },
+    "/companies/{companyId}/salary_structures/{structureId}": {
+      "schema": { "$ref": "#/entities/SalaryStructure" },
+      "description": "Reusable compensation structure templates and Indian statutory deduction rates."
+    },
+    "/companies/{companyId}/payroll_runs/{runId}": {
+      "schema": { "$ref": "#/entities/PayrollRun" },
+      "description": "Monthly payroll cycles supporting draft adjustments, review, and immutable finalization."
+    },
+    "/companies/{companyId}/payslips/{payslipId}": {
+      "schema": { "$ref": "#/entities/PayslipRecord" },
+      "description": "Finalized monthly payslips scoped strictly to HR Admins, Super Admin, and the owning employee."
+    },
+    "/companies/{companyId}/salary_advances/{advanceId}": {
+      "schema": { "$ref": "#/entities/SalaryAdvance" },
+      "description": "Pre-salary employee cash advances deducted automatically from monthly payroll and displayed on payslips."
+    },
+    "/companies/{companyId}/performance_goals/{goalId}": {
+      "schema": { "$ref": "#/entities/PerformanceGoal" },
+      "description": "Employee OKRs, KPIs, and goal progress records scoped to employee, assigned manager, and HR/Super Admin."
+    },
+    "/companies/{companyId}/performance_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PerformanceReview" },
+      "description": "Appraisal cycle records with employee self-evaluation and manager feedback stages."
+    },
+    "/companies/{companyId}/expense_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/ExpenseClaim" },
+      "description": "Employee reimbursement claims with Manager and HR Finance multi-stage approval workflow."
+    },
+    "/companies/{companyId}/employee_documents/{docId}": {
+      "schema": { "$ref": "#/entities/EmployeeDocument" },
+      "description": "Access-controlled HR vault for letters, contracts, IDs, certificates, and expiry compliance tracking."
+    },
+    "/companies/{companyId}/employee_documents/{docId}/file_content/{contentId}": {
+      "schema": { "$ref": "#/entities/EmployeeDocumentContent" },
+      "description": "Isolated file content storage for in-app uploaded employee documents."
+    },
+    "/companies/{companyId}/hr_letters/{letterId}": {
+      "schema": { "$ref": "#/entities/HrLetter" },
+      "description": "Issued official HR letters history with template content, salary breakdown, and signatory details."
+    },
+    "/companies/{companyId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only audit log for security and compliance tracking."
+    }
+  }
+}
