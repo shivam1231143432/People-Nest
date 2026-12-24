@@ -175,6 +175,57 @@ async function assertAdminOrHrRole(
   return { role, companyId };
 }
 
+async function assertSuperAdminRole(
+  user: VerifiedFirebaseUser
+): Promise<{ role: string; companyId: string; displayName: string }> {
+  if (user.email.toLowerCase() === BOOTSTRAP_OWNER_EMAIL) {
+    return { role: 'SUPER_ADMIN', companyId: 'peoplenest-hq', displayName: user.email };
+  }
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error('Firebase project configuration unavailable.');
+  }
+  const dbName = FIREBASE_DATABASE_ID || '(default)';
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    FIREBASE_PROJECT_ID
+  )}/databases/${encodeURIComponent(dbName)}/documents/users/${encodeURIComponent(user.uid)}`;
+  const res = await fetch(docUrl, {
+    headers: { Authorization: `Bearer ${user.rawToken}` },
+  });
+  if (!res.ok) {
+    throw new Error('Only Super Admin users can manage pre-approved user access.');
+  }
+  const json = (await res.json()) as {
+    fields?: {
+      role?: { stringValue?: string };
+      companyId?: { stringValue?: string };
+      status?: { stringValue?: string };
+      displayName?: { stringValue?: string };
+    };
+  };
+  const role = json.fields?.role?.stringValue || '';
+  const companyId = json.fields?.companyId?.stringValue || '';
+  const status = json.fields?.status?.stringValue || 'active';
+  const displayName = json.fields?.displayName?.stringValue || user.email;
+  if (status !== 'active' || role !== 'SUPER_ADMIN') {
+    throw new Error('Super Admin role is required to manage pre-approved user access.');
+  }
+  return { role, companyId, displayName };
+}
+
+const VALID_USER_ROLES = new Set(['SUPER_ADMIN', 'HR_ADMIN', 'MANAGER', 'EMPLOYEE']);
+const VALID_PREAPPROVED_STATUSES = new Set(['active', 'invited']);
+const EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i;
+
+function isMissingPreapprovedTableError(errMsg: string): boolean {
+  const lower = errMsg.toLowerCase();
+  return (
+    lower.includes('pn_preapproved_users') &&
+    (lower.includes('does not exist') ||
+      lower.includes('could not find the table') ||
+      lower.includes('schema cache'))
+  );
+}
+
 function getSupabaseServerConfig(): {
   client: SupabaseClient | null;
   projectHost: string | null;
@@ -552,6 +603,13 @@ async function startServer() {
       .select('id', { count: 'exact', head: true });
     if (!empDocErr) {
       rowCounts.pn_employee_documents = empDocCount ?? 0;
+    }
+
+    const { count: preapprovedCount, error: preapprovedErr } = await supabase
+      .from('pn_preapproved_users')
+      .select('id', { count: 'exact', head: true });
+    if (!preapprovedErr) {
+      rowCounts.pn_preapproved_users = preapprovedCount ?? 0;
     }
 
     res.json({
@@ -1210,6 +1268,398 @@ async function startServer() {
       ...result,
       cutoffIso: new Date(Date.now() - SELFIE_RETENTION_MS).toISOString(),
     });
+  });
+
+  app.get('/api/users/preapproved', async (req: Request, res: Response) => {
+    let userAuth: VerifiedFirebaseUser;
+    let actorMeta: { role: string; companyId: string };
+    try {
+      userAuth = await verifyFirebaseBearerToken(req.headers.authorization);
+      actorMeta = await assertAdminOrHrRole(userAuth);
+    } catch (authErr) {
+      res.status(401).json({
+        error: authErr instanceof Error ? authErr.message : 'Unauthorized request.',
+      });
+      return;
+    }
+
+    const { client: supabase } = getSupabaseServerConfig();
+    if (!supabase) {
+      res.status(503).json({
+        error: 'Supabase is not configured. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Secrets.',
+      });
+      return;
+    }
+
+    const requestedCompanyId = String(req.query.companyId || actorMeta.companyId || 'peoplenest-hq').trim();
+    if (
+      userAuth.email.toLowerCase() !== BOOTSTRAP_OWNER_EMAIL &&
+      actorMeta.companyId &&
+      actorMeta.companyId !== requestedCompanyId
+    ) {
+      res.status(403).json({ error: 'Cross-tenant access is not permitted.' });
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('pn_preapproved_users')
+      .select('*')
+      .eq('company_id', requestedCompanyId)
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      if (isMissingPreapprovedTableError(error.message)) {
+        res.status(422).json({
+          code: 'TABLE_MISSING',
+          error:
+            'The pn_preapproved_users table is not created in Supabase yet. Run supabase/preapproved_users.sql in Supabase SQL Editor.',
+        });
+        return;
+      }
+      res.status(502).json({ error: `Failed to load pre-approved users: ${error.message}` });
+      return;
+    }
+
+    res.json({ users: data ?? [] });
+  });
+
+  app.post('/api/users/preapproved', async (req: Request, res: Response) => {
+    let userAuth: VerifiedFirebaseUser;
+    let actorMeta: { role: string; companyId: string; displayName: string };
+    try {
+      userAuth = await verifyFirebaseBearerToken(req.headers.authorization);
+      actorMeta = await assertSuperAdminRole(userAuth);
+    } catch (authErr) {
+      res.status(403).json({
+        error: authErr instanceof Error ? authErr.message : 'Super Admin access required.',
+      });
+      return;
+    }
+
+    const { client: supabase } = getSupabaseServerConfig();
+    if (!supabase) {
+      res.status(503).json({
+        error: 'Supabase is not configured. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      companyId?: unknown;
+      email?: unknown;
+      assignedRole?: unknown;
+      linkedEmployeeId?: unknown;
+      linkedEmployeeCode?: unknown;
+      linkedEmployeeName?: unknown;
+      linkedDepartmentName?: unknown;
+      status?: unknown;
+    };
+
+    const companyId = String(body.companyId || actorMeta.companyId || 'peoplenest-hq').trim();
+    if (
+      userAuth.email.toLowerCase() !== BOOTSTRAP_OWNER_EMAIL &&
+      actorMeta.companyId &&
+      actorMeta.companyId !== companyId
+    ) {
+      res.status(403).json({ error: 'Cross-tenant user pre-approval is not permitted.' });
+      return;
+    }
+
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!email || email.length > 160 || !EMAIL_REGEX.test(email)) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+
+    const assignedRole = String(body.assignedRole || '').trim().toUpperCase();
+    if (!VALID_USER_ROLES.has(assignedRole)) {
+      res.status(400).json({ error: 'Assigned role must be SUPER_ADMIN, HR_ADMIN, MANAGER, or EMPLOYEE.' });
+      return;
+    }
+
+    const status = String(body.status || 'invited').trim().toLowerCase();
+    if (!VALID_PREAPPROVED_STATUSES.has(status)) {
+      res.status(400).json({ error: 'Status must be active or invited.' });
+      return;
+    }
+
+    const linkedEmployeeId = String(body.linkedEmployeeId || '').trim().slice(0, 128) || null;
+    const linkedEmployeeCode = String(body.linkedEmployeeCode || '').trim().slice(0, 64) || null;
+    const linkedEmployeeName = String(body.linkedEmployeeName || '').trim().slice(0, 120) || null;
+    const linkedDepartmentName = String(body.linkedDepartmentName || '').trim().slice(0, 80) || null;
+
+    const nowIso = new Date().toISOString();
+    const { data: existingRows, error: lookupErr } = await supabase
+      .from('pn_preapproved_users')
+      .select('id, claimed_uid, claimed_at, created_at')
+      .eq('company_id', companyId)
+      .ilike('email', email)
+      .limit(1);
+
+    if (lookupErr) {
+      if (isMissingPreapprovedTableError(lookupErr.message)) {
+        res.status(422).json({
+          code: 'TABLE_MISSING',
+          error:
+            'The pn_preapproved_users table is not created in Supabase yet. Run supabase/preapproved_users.sql in Supabase SQL Editor.',
+        });
+        return;
+      }
+      res.status(502).json({ error: `Failed to check existing email: ${lookupErr.message}` });
+      return;
+    }
+
+    const existing = existingRows?.[0] as
+      | { id: string; claimed_uid: string | null; claimed_at: string | null; created_at: string }
+      | undefined;
+
+    const rowPayload = {
+      id: existing?.id || `pre-${crypto.randomBytes(6).toString('hex')}`,
+      company_id: companyId,
+      email,
+      assigned_role: assignedRole,
+      linked_employee_id: linkedEmployeeId,
+      linked_employee_code: linkedEmployeeCode,
+      linked_employee_name: linkedEmployeeName,
+      linked_department_name: linkedDepartmentName,
+      status,
+      claimed_uid: existing?.claimed_uid ?? null,
+      claimed_at: existing?.claimed_at ?? null,
+      created_by_uid: userAuth.uid,
+      created_by_name: actorMeta.displayName.slice(0, 120),
+      created_at: existing?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    const { data: savedRow, error: saveErr } = await supabase
+      .from('pn_preapproved_users')
+      .upsert(rowPayload, { onConflict: 'id' })
+      .select('*')
+      .single();
+
+    if (saveErr) {
+      res.status(502).json({ error: `Failed to save pre-approved user: ${saveErr.message}` });
+      return;
+    }
+
+    res.json({ user: savedRow, updated: Boolean(existing) });
+  });
+
+  app.patch('/api/users/preapproved/:id', async (req: Request, res: Response) => {
+    let userAuth: VerifiedFirebaseUser;
+    let actorMeta: { role: string; companyId: string; displayName: string };
+    try {
+      userAuth = await verifyFirebaseBearerToken(req.headers.authorization);
+      actorMeta = await assertSuperAdminRole(userAuth);
+    } catch (authErr) {
+      res.status(403).json({
+        error: authErr instanceof Error ? authErr.message : 'Super Admin access required.',
+      });
+      return;
+    }
+
+    const { client: supabase } = getSupabaseServerConfig();
+    if (!supabase) {
+      res.status(503).json({ error: 'Supabase is not configured.' });
+      return;
+    }
+
+    const recordId = String(req.params.id || '').trim();
+    if (!recordId || !/^[a-zA-Z0-9_\-]+$/.test(recordId)) {
+      res.status(400).json({ error: 'Invalid pre-approved user ID.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      companyId?: unknown;
+      assignedRole?: unknown;
+      linkedEmployeeId?: unknown;
+      linkedEmployeeCode?: unknown;
+      linkedEmployeeName?: unknown;
+      linkedDepartmentName?: unknown;
+      status?: unknown;
+    };
+
+    const companyId = String(body.companyId || actorMeta.companyId || 'peoplenest-hq').trim();
+    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+
+    if (body.assignedRole !== undefined) {
+      const assignedRole = String(body.assignedRole || '').trim().toUpperCase();
+      if (!VALID_USER_ROLES.has(assignedRole)) {
+        res.status(400).json({ error: 'Invalid role value.' });
+        return;
+      }
+      updates.assigned_role = assignedRole;
+    }
+    if (body.status !== undefined) {
+      const status = String(body.status || '').trim().toLowerCase();
+      if (!VALID_PREAPPROVED_STATUSES.has(status)) {
+        res.status(400).json({ error: 'Status must be active or invited.' });
+        return;
+      }
+      updates.status = status;
+    }
+    if (body.linkedEmployeeId !== undefined) {
+      updates.linked_employee_id = String(body.linkedEmployeeId || '').trim().slice(0, 128) || null;
+      updates.linked_employee_code = String(body.linkedEmployeeCode || '').trim().slice(0, 64) || null;
+      updates.linked_employee_name = String(body.linkedEmployeeName || '').trim().slice(0, 120) || null;
+      updates.linked_department_name = String(body.linkedDepartmentName || '').trim().slice(0, 80) || null;
+    }
+
+    const { data: updatedRow, error: updateErr } = await supabase
+      .from('pn_preapproved_users')
+      .update(updates)
+      .eq('id', recordId)
+      .eq('company_id', companyId)
+      .select('*')
+      .single();
+
+    if (updateErr) {
+      res.status(502).json({ error: `Failed to update pre-approved user: ${updateErr.message}` });
+      return;
+    }
+
+    res.json({ user: updatedRow });
+  });
+
+  app.delete('/api/users/preapproved/:id', async (req: Request, res: Response) => {
+    let userAuth: VerifiedFirebaseUser;
+    let actorMeta: { role: string; companyId: string };
+    try {
+      userAuth = await verifyFirebaseBearerToken(req.headers.authorization);
+      actorMeta = await assertSuperAdminRole(userAuth);
+    } catch (authErr) {
+      res.status(403).json({
+        error: authErr instanceof Error ? authErr.message : 'Super Admin access required.',
+      });
+      return;
+    }
+
+    const { client: supabase } = getSupabaseServerConfig();
+    if (!supabase) {
+      res.status(503).json({ error: 'Supabase is not configured.' });
+      return;
+    }
+
+    const recordId = String(req.params.id || '').trim();
+    if (!recordId || !/^[a-zA-Z0-9_\-]+$/.test(recordId)) {
+      res.status(400).json({ error: 'Invalid pre-approved user ID.' });
+      return;
+    }
+
+    const companyId = String(req.query.companyId || actorMeta.companyId || 'peoplenest-hq').trim();
+    if (
+      userAuth.email.toLowerCase() !== BOOTSTRAP_OWNER_EMAIL &&
+      actorMeta.companyId &&
+      actorMeta.companyId !== companyId
+    ) {
+      res.status(403).json({ error: 'Cross-tenant deletion is not permitted.' });
+      return;
+    }
+
+    const { data: deletedRows, error: delErr } = await supabase
+      .from('pn_preapproved_users')
+      .delete()
+      .eq('id', recordId)
+      .eq('company_id', companyId)
+      .select('id, email');
+
+    if (delErr) {
+      res.status(502).json({ error: `Failed to delete pre-approved user: ${delErr.message}` });
+      return;
+    }
+
+    res.json({ ok: true, deleted: deletedRows?.[0] ?? null });
+  });
+
+  app.post('/api/auth/claim-preapproved', async (req: Request, res: Response) => {
+    let userAuth: VerifiedFirebaseUser;
+    try {
+      userAuth = await verifyFirebaseBearerToken(req.headers.authorization);
+    } catch (authErr) {
+      res.status(401).json({
+        error: authErr instanceof Error ? authErr.message : 'Unauthorized request.',
+      });
+      return;
+    }
+
+    const { client: supabase } = getSupabaseServerConfig();
+    if (!supabase) {
+      res.json({ matched: false, entry: null, supabaseConfigured: false });
+      return;
+    }
+
+    const emailLower = userAuth.email.trim().toLowerCase();
+    if (!emailLower) {
+      res.json({ matched: false, entry: null, supabaseConfigured: true });
+      return;
+    }
+
+    const { data: rows, error: findErr } = await supabase
+      .from('pn_preapproved_users')
+      .select('*')
+      .ilike('email', emailLower)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+
+    if (findErr) {
+      if (isMissingPreapprovedTableError(findErr.message)) {
+        res.json({ matched: false, entry: null, tableMissing: true });
+        return;
+      }
+      res.status(502).json({ error: `Pre-approval lookup failed: ${findErr.message}` });
+      return;
+    }
+
+    const entry = rows?.[0] as
+      | {
+          id: string;
+          company_id: string;
+          email: string;
+          assigned_role: string;
+          linked_employee_id: string | null;
+          linked_employee_code: string | null;
+          linked_employee_name: string | null;
+          linked_department_name: string | null;
+          status: string;
+          claimed_uid: string | null;
+          claimed_at: string | null;
+        }
+      | undefined;
+
+    if (!entry) {
+      res.json({ matched: false, entry: null });
+      return;
+    }
+
+    // Prevent another UID from claiming an entry already bound to a different Firebase user
+    if (entry.claimed_uid && entry.claimed_uid !== userAuth.uid) {
+      res.status(409).json({
+        error: 'This pre-approved email is already linked to a different account.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let finalEntry = entry;
+    if (entry.status !== 'active' || !entry.claimed_uid) {
+      const { data: claimed, error: claimErr } = await supabase
+        .from('pn_preapproved_users')
+        .update({
+          status: 'active',
+          claimed_uid: userAuth.uid,
+          claimed_at: entry.claimed_at || nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', entry.id)
+        .select('*')
+        .single();
+      if (!claimErr && claimed) {
+        finalEntry = claimed;
+      }
+    }
+
+    res.json({ matched: true, entry: finalEntry });
   });
 
   app.post('/api/attendance/verify-face', async (req: Request, res: Response) => {

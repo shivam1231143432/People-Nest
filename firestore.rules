@@ -27,6 +27,41 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email == 'shivamsingh64616161@gmail.com';
     }
 
+    function isValidEmailDocId(emailId) {
+      return emailId is string && emailId.size() >= 5 && emailId.size() <= 160
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function hasPreapprovedAccess() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/preapproved_access/$(request.auth.token.email.lower()));
+    }
+
+    function preapprovedData() {
+      return get(/databases/$(database)/documents/preapproved_access/$(request.auth.token.email.lower())).data;
+    }
+
+    function isValidPreapprovedAccess(data, emailId) {
+      return data.keys().hasAll([
+          'email', 'companyId', 'companyOwnerUid', 'assignedRole', 'status', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'companyId', 'companyOwnerUid', 'assignedRole', 'linkedEmployeeId',
+          'linkedEmployeeName', 'department', 'status', 'updatedBy', 'updatedAt'
+        ])
+        && data.email is string && data.email.lower() == emailId
+        && isValidId(data.companyId)
+        && isValidId(data.companyOwnerUid)
+        && data.assignedRole in ['SUPER_ADMIN', 'HR_ADMIN', 'MANAGER', 'EMPLOYEE']
+        && (!('linkedEmployeeId' in data) || (data.linkedEmployeeId is string && data.linkedEmployeeId.size() <= 128))
+        && (!('linkedEmployeeName' in data) || (data.linkedEmployeeName is string && data.linkedEmployeeName.size() <= 120))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && data.status in ['active', 'invited']
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
     function isAdmin() {
       return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
@@ -1292,6 +1327,21 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    match /preapproved_access/{emailId} {
+      allow get: if isSignedIn() && isValidEmailDocId(emailId) && (
+        isAdminOrOwner() ||
+        (request.auth.token.email is string && request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isSignedIn() && isAdminOrOwner();
+      allow create, update: if isSignedIn()
+        && isValidEmailDocId(emailId)
+        && isAdminOrOwner()
+        && isValidPreapprovedAccess(incoming(), emailId)
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isValidEmailDocId(emailId) && isAdminOrOwner();
+    }
+
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if false;
@@ -1300,6 +1350,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && (
           (isBootstrapOwner() && isOwner(uid) && incoming().email == request.auth.token.email) ||
+          (isOwner(uid) && incoming().email.lower() == request.auth.token.email.lower() && hasPreapprovedAccess() && preapprovedData().assignedRole == 'SUPER_ADMIN') ||
           isAdmin()
         );
       allow update, delete: if false;
@@ -1315,7 +1366,13 @@ service cloud.firestore {
         && (
           (isOwner(uid) && (
             incoming().role == 'EMPLOYEE' ||
-            (isBootstrapOwner() && incoming().role == 'SUPER_ADMIN')
+            (isBootstrapOwner() && incoming().role == 'SUPER_ADMIN') ||
+            (
+              hasPreapprovedAccess()
+              && incoming().role == preapprovedData().assignedRole
+              && incoming().companyId == preapprovedData().companyId
+              && incoming().companyOwnerUid == preapprovedData().companyOwnerUid
+            )
           )) ||
           isAdminOrOwner()
         );
@@ -1324,8 +1381,20 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isAdminOrOwner()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'department', 'jobTitle', 'companyOwnerUid', 'status', 'updatedAt']);
+        && (
+          (
+            isAdminOrOwner()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'role', 'department', 'jobTitle', 'companyOwnerUid', 'status', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid)
+            && hasPreapprovedAccess()
+            && incoming().role == preapprovedData().assignedRole
+            && incoming().companyId == preapprovedData().companyId
+            && incoming().companyOwnerUid == preapprovedData().companyOwnerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'companyId', 'companyOwnerUid', 'department', 'jobTitle', 'status', 'updatedAt'])
+          )
+        );
       allow delete: if false;
 
       match /private/contact {
@@ -1536,6 +1605,14 @@ service cloud.firestore {
                 'managerId', 'managerUid', 'managerName', 'linkedUid',
                 'employmentType', 'employmentStatus', 'workLocation', 'hrAdminUids', 'updatedAt'
               ])
+            ) ||
+            (
+              hasPreapprovedAccess()
+              && preapprovedData().companyId == companyId
+              && preapprovedData().linkedEmployeeId == employeeId
+              && (!('linkedUid' in existing()) || existing().linkedUid == '' || existing().linkedUid == request.auth.uid)
+              && incoming().linkedUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
             )
           );
         allow delete: if isValidId(companyId) && isValidId(employeeId) && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
@@ -1704,7 +1781,16 @@ service cloud.firestore {
           && isValidAttendanceRecord(incoming(), companyId, recordId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          && (
+            isAdminOrOwner() ||
+            (isHRAdmin() && isSameCompany(companyId)) ||
+            (
+              isSameCompany(companyId)
+              && incoming().employeeUid == request.auth.uid
+              && incoming().clockInFaceVerified == true
+              && incoming().clockInFaceMethod in ['enrolled_match', 'first_enrollment']
+            )
+          );
         allow update: if isValidId(companyId) && isValidId(recordId)
           && isValidAttendanceRecord(incoming(), companyId, recordId)
           && incoming().id == existing().id
@@ -1748,7 +1834,7 @@ service cloud.firestore {
                 )
               )
               && (
-                isHRAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                (isHRAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
                   'clockInTime', 'clockOutTime', 'activeBreakStart', 'breakDurationMinutes', 'breakLogs', 'totalWorkingMinutes',
                   'overtimeMinutes', 'otMinutes', 'detectedOtMinutes', 'approvedOtMinutes', 'otStatus', 'otPayAmount',
                   'otHourlyRate', 'otMultiplier', 'approvedBy', 'approvedByUid', 'approvedAt', 'otRejectionReason',
@@ -1762,7 +1848,18 @@ service cloud.firestore {
                   'selfieExpired',
                   'autoClosed', 'autoClosedAt', 'autoCloseReason', 'hrReviewRequired', 'hrReviewedBy', 'hrReviewedAt',
                   'notes', 'hrAdminUids', 'updatedAt'
-                ])
+                ])) ||
+                (existing().employeeUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'clockOutTime', 'activeBreakStart', 'breakDurationMinutes', 'breakLogs', 'totalWorkingMinutes',
+                  'overtimeMinutes', 'otMinutes', 'detectedOtMinutes', 'earlyDepartureMinutes', 'status',
+                  'clockOutFaceVerified', 'clockOutFaceConfidence', 'clockOutFaceMethod', 'clockOutFaceNote', 'clockOutVerifiedAt',
+                  'breakInFaceVerified', 'breakInFaceConfidence', 'breakInFaceMethod', 'breakInFaceNote', 'breakInVerifiedAt', 'breakInProofId',
+                  'breakOutFaceVerified', 'breakOutFaceConfidence', 'breakOutFaceMethod', 'breakOutFaceNote', 'breakOutVerifiedAt', 'breakOutProofId',
+                  'selfieUrl', 'selfieStoragePath', 'selfieUploadedAt', 'selfieExpiresAt',
+                  'clockOutSelfieUrl', 'clockOutSelfieStoragePath', 'clockOutSelfieUploadedAt', 'clockOutSelfieExpiresAt',
+                  'selfieExpired',
+                  'notes', 'updatedAt'
+                ]))
               )
             )
           );
@@ -1793,7 +1890,7 @@ service cloud.firestore {
               isAdminOrOwner() ||
               (
                 isSameCompany(companyId)
-                && isHRAdmin()
+                && (isHRAdmin() || incoming().employeeUid == request.auth.uid)
                 && existsAfter(/databases/$(database)/documents/companies/$(companyId)/attendance_records/$(recordId))
               )
             );
@@ -1823,7 +1920,11 @@ service cloud.firestore {
           && incoming().enrolledByUid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          && (
+            isAdminOrOwner() ||
+            (isHRAdmin() && isSameCompany(companyId)) ||
+            (isSameCompany(companyId) && incoming().employeeUid == request.auth.uid)
+          );
         allow update: if isValidId(companyId) && isValidId(employeeId)
           && isValidFaceProfile(incoming(), companyId, employeeId)
           && incoming().id == existing().id
@@ -1840,6 +1941,15 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'employeeCode', 'employeeName', 'employeeUid', 'referenceImageDataUrl',
                 'enrollmentConfidence', 'enrolledByUid', 'enrolledByName', 'status', 'hrAdminUids', 'updatedAt'
+              ])
+            ) ||
+            (
+              isSameCompany(companyId) &&
+              existing().employeeUid == request.auth.uid &&
+              incoming().employeeUid == request.auth.uid &&
+              incoming().enrolledByUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'referenceImageDataUrl', 'enrollmentConfidence', 'enrolledByUid', 'enrolledByName', 'updatedAt'
               ])
             )
           );
@@ -2602,7 +2712,22 @@ service cloud.firestore {
         allow create: if isValidId(companyId) && isValidId(logId)
           && isValidAuditLog(incoming(), companyId)
           && incoming().createdAt == request.time
-          && (isAdminOrOwner() || (isHRAdmin() && isSameCompany(companyId)));
+          && (
+            isAdminOrOwner() ||
+            (isHRAdmin() && isSameCompany(companyId)) ||
+            (
+              isSameCompany(companyId)
+              && incoming().actorUid == request.auth.uid
+              && incoming().action in [
+                'ATTENDANCE_CLOCK_IN',
+                'ATTENDANCE_BREAK_START',
+                'ATTENDANCE_BREAK_END',
+                'ATTENDANCE_CLOCK_OUT',
+                'FACE_PROFILE_ENROLLED',
+                'FACE_PROFILE_UPDATED'
+              ]
+            )
+          );
         allow update: if false;
         allow delete: if isValidId(companyId) && isValidId(logId) && isAdminOrOwner();
       }

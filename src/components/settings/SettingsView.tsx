@@ -11,11 +11,15 @@ import {
   KeyRound,
   LocateFixed,
   MapPin,
+  Pencil,
+  Plus,
   RefreshCw,
   Save,
   SlidersHorizontal,
   Trash2,
+  UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { BRAND_LOGOS } from '../../data/branding';
 import { useAuth } from '../../context/AuthContext';
@@ -31,6 +35,7 @@ import {
   ALL_PERMISSION_KEYS,
   clearAllCompanyOperationalData,
   DEFAULT_COMPANY_ID,
+  deletePreapprovedAccessMirror,
   fetchCompanyUsers,
   FirestoreAuditLog,
   FirestoreRoleDefinition,
@@ -39,10 +44,15 @@ import {
   updateCompanyProfile,
   updateCompanySettings,
   updateRolePermissions,
+  upsertPreapprovedAccessMirror,
 } from '../../services/hrmsFirestore';
 import {
+  deletePreapprovedUser,
+  fetchPreapprovedUsers,
   fetchSupabaseSchemaSql,
   fetchSupabaseSyncStatus,
+  savePreapprovedUser,
+  SupabasePreapprovedUser,
   SupabaseSyncResult,
   SupabaseSyncStatus,
   syncWorkspaceToSupabase,
@@ -150,6 +160,21 @@ export function SettingsView({
   } | null>(null);
   const [linkingUserUid, setLinkingUserUid] = useState<string | null>(null);
 
+  // Pre-approved users state (Supabase + Firestore security rules mirror)
+  const [preapprovedUsers, setPreapprovedUsers] = useState<SupabasePreapprovedUser[]>([]);
+  const [loadingPreapproved, setLoadingPreapproved] = useState(false);
+  const [preapprovedNotice, setPreapprovedNotice] = useState<string | null>(null);
+  const [preapproveModalOpen, setPreapproveModalOpen] = useState(false);
+  const [editingPreapproved, setEditingPreapproved] = useState<SupabasePreapprovedUser | null>(null);
+  const [preapproveEmail, setPreapproveEmail] = useState('');
+  const [preapproveRole, setPreapproveRole] = useState<UserRole>(UserRole.EMPLOYEE);
+  const [preapproveEmpId, setPreapproveEmpId] = useState('');
+  const [preapproveStatus, setPreapproveStatus] = useState<'active' | 'invited'>('invited');
+  const [preapproveError, setPreapproveError] = useState<string | null>(null);
+  const [savingPreapprove, setSavingPreapprove] = useState(false);
+  const [pendingDeletePreapproved, setPendingDeletePreapproved] =
+    useState<SupabasePreapprovedUser | null>(null);
+
   // Audit logs state
   const [auditLogs, setAuditLogs] = useState<FirestoreAuditLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
@@ -247,6 +272,25 @@ export function SettingsView({
     }
   }, [roles, selectedRoleId]);
 
+  const loadPreapprovedList = async () => {
+    if (!isHRAdmin) return;
+    setLoadingPreapproved(true);
+    setPreapprovedNotice(null);
+    try {
+      const result = await fetchPreapprovedUsers(companyId);
+      setPreapprovedUsers(result.users);
+      if (result.tableMissing && result.message) {
+        setPreapprovedNotice(result.message);
+      }
+    } catch (err) {
+      setPreapprovedNotice(
+        err instanceof Error ? err.message : 'Unable to load pre-approved users from Supabase.'
+      );
+    } finally {
+      setLoadingPreapproved(false);
+    }
+  };
+
   useEffect(() => {
     if (!userProfile || activeTab !== 'users') return;
     setLoadingUsers(true);
@@ -260,7 +304,11 @@ export function SettingsView({
         });
       })
       .finally(() => setLoadingUsers(false));
-  }, [userProfile, activeTab, showToast]);
+    if (isHRAdmin) {
+      void loadPreapprovedList();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile, activeTab, companyId, isHRAdmin, showToast]);
 
   useEffect(() => {
     if (!userProfile) return;
@@ -407,6 +455,112 @@ export function SettingsView({
       showToast({
         variant: 'error',
         title: 'Role update rejected',
+        description: err instanceof Error ? err.message : 'Super Admin privilege required.',
+      });
+    }
+  };
+
+  const openAddPreapproveModal = () => {
+    setEditingPreapproved(null);
+    setPreapproveEmail('');
+    setPreapproveRole(UserRole.EMPLOYEE);
+    setPreapproveEmpId('');
+    setPreapproveStatus('invited');
+    setPreapproveError(null);
+    setPreapproveModalOpen(true);
+  };
+
+  const openEditPreapproveModal = (entry: SupabasePreapprovedUser) => {
+    setEditingPreapproved(entry);
+    setPreapproveEmail(entry.email);
+    setPreapproveRole(entry.assigned_role as UserRole);
+    setPreapproveEmpId(entry.linked_employee_id || '');
+    setPreapproveStatus(entry.status);
+    setPreapproveError(null);
+    setPreapproveModalOpen(true);
+  };
+
+  const handleSavePreapprovedUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userProfile || !isSuperAdmin) return;
+    const emailLower = preapproveEmail.trim().toLowerCase();
+    const emailRegex = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i;
+    if (!emailLower || !emailRegex.test(emailLower)) {
+      setPreapproveError('Enter a valid email address.');
+      return;
+    }
+
+    const linkedEmp = employees.find((emp) => emp.id === preapproveEmpId) ?? null;
+    setPreapproveError(null);
+    setSavingPreapprove(true);
+    try {
+      const { user: saved, updated } = await savePreapprovedUser({
+        companyId,
+        email: emailLower,
+        assignedRole: preapproveRole,
+        linkedEmployeeId: linkedEmp?.id ?? null,
+        linkedEmployeeCode: linkedEmp?.employeeCode ?? null,
+        linkedEmployeeName: linkedEmp?.fullName ?? null,
+        linkedDepartmentName: linkedEmp?.departmentName ?? null,
+        status: preapproveStatus,
+      });
+
+      // Mirror into Firestore preapproved_access so Firestore rules verify role & employee link on Google sign-in
+      await upsertPreapprovedAccessMirror({
+        email: emailLower,
+        companyId,
+        companyOwnerUid: userProfile.companyOwnerUid || userProfile.uid,
+        assignedRole: preapproveRole,
+        linkedEmployeeId: linkedEmp?.id ?? null,
+        linkedEmployeeName: linkedEmp?.fullName ?? null,
+        department: linkedEmp?.departmentName || (preapproveRole === UserRole.SUPER_ADMIN ? 'Administration' : 'General'),
+        status: preapproveStatus,
+        actorUid: userProfile.uid,
+      });
+
+      setPreapprovedUsers((prev) => {
+        const filtered = prev.filter((item) => item.id !== saved.id && item.email.toLowerCase() !== emailLower);
+        return [saved, ...filtered];
+      });
+      setPreapprovedNotice(null);
+      setPreapproveModalOpen(false);
+      showToast({
+        variant: 'success',
+        title: updated ? 'Pre-approved user updated' : 'Email pre-approved in Supabase',
+        description: `${emailLower} will receive ${preapproveRole}${
+          linkedEmp ? ` linked to ${linkedEmp.fullName}` : ''
+        } on next Google sign-in.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save pre-approved user.';
+      setPreapproveError(msg);
+      showToast({
+        variant: 'error',
+        title: 'Failed to save pre-approved email',
+        description: msg,
+      });
+    } finally {
+      setSavingPreapprove(false);
+    }
+  };
+
+  const handleConfirmDeletePreapproved = async () => {
+    if (!pendingDeletePreapproved) return;
+    const target = pendingDeletePreapproved;
+    setPendingDeletePreapproved(null);
+    try {
+      await deletePreapprovedUser(target.id, companyId);
+      await deletePreapprovedAccessMirror(target.email);
+      setPreapprovedUsers((prev) => prev.filter((item) => item.id !== target.id));
+      showToast({
+        variant: 'success',
+        title: 'Pre-approval removed',
+        description: `${target.email} was removed from Supabase and access rules.`,
+      });
+    } catch (err) {
+      showToast({
+        variant: 'error',
+        title: 'Failed to remove pre-approved email',
         description: err instanceof Error ? err.message : 'Super Admin privilege required.',
       });
     }
@@ -620,6 +774,89 @@ export function SettingsView({
         </span>
       ),
     },
+  ];
+
+  const preapprovedColumns: TableColumn<SupabasePreapprovedUser>[] = [
+    {
+      key: 'email',
+      header: 'Email Address',
+      sortable: true,
+      sortValue: (p) => p.email,
+      render: (p) => (
+        <div>
+          <p className="font-medium text-slate-900 dark:text-slate-100">{p.email}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {p.claimed_uid
+              ? `Signed in · ${p.claimed_at ? new Date(p.claimed_at).toLocaleDateString() : 'Linked'}`
+              : 'Awaiting first Google sign-in'}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'assigned_role',
+      header: 'Assigned Role',
+      render: (p) => (
+        <span className="font-mono text-xs font-medium text-navy-700 dark:text-blue-400">
+          {p.assigned_role}
+        </span>
+      ),
+    },
+    {
+      key: 'linked_employee',
+      header: 'Linked Employee',
+      render: (p) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">
+          {p.linked_employee_name
+            ? `${p.linked_employee_name}${p.linked_employee_code ? ` (${p.linked_employee_code})` : ''}`
+            : 'Not linked'}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (p) => (
+        <span
+          className={
+            p.status === 'active'
+              ? 'font-medium text-xs text-emerald-700 dark:text-emerald-400'
+              : 'font-medium text-xs text-amber-700 dark:text-amber-400'
+          }
+        >
+          {p.status === 'active' ? 'Active' : 'Invited'}
+        </span>
+      ),
+    },
+    ...(isSuperAdmin
+      ? [
+          {
+            key: 'actions',
+            header: 'Actions',
+            align: 'right' as const,
+            render: (p: SupabasePreapprovedUser) => (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  title={`Edit ${p.email}`}
+                  onClick={() => openEditPreapproveModal(p)}
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title={`Remove ${p.email}`}
+                  onClick={() => setPendingDeletePreapproved(p)}
+                  className="rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 dark:text-slate-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ),
+          },
+        ]
+      : []),
   ];
 
   const handleCheckSupabaseStatus = async () => {
@@ -1333,35 +1570,84 @@ export function SettingsView({
 
       {/* Tab 4: User Access */}
       {activeTab === 'users' && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {isSuperAdmin
-                ? 'Manage verified organization accounts and role assignments.'
-                : 'Showing your account scope. Super Admin privileges are required to reassign user roles.'}
-            </p>
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loadingUsers ? 'animate-spin' : ''}`} />}
-              onClick={() => {
-                setLoadingUsers(true);
-                fetchCompanyUsers(userProfile)
-                  .then(setCompanyUsers)
-                  .finally(() => setLoadingUsers(false));
-              }}
-            >
-              Reload Users
-            </Button>
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isSuperAdmin
+                  ? 'Manage verified organization accounts, pre-approve emails, and assign roles.'
+                  : 'Showing your account scope. Super Admin privileges are required to reassign user roles.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isSuperAdmin && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    leftIcon={<Plus className="h-3.5 w-3.5" />}
+                    onClick={openAddPreapproveModal}
+                  >
+                    Add User / Pre-Approve Email
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${loadingUsers || loadingPreapproved ? 'animate-spin' : ''}`}
+                    />
+                  }
+                  onClick={() => {
+                    setLoadingUsers(true);
+                    fetchCompanyUsers(userProfile)
+                      .then(setCompanyUsers)
+                      .finally(() => setLoadingUsers(false));
+                    if (isHRAdmin) {
+                      void loadPreapprovedList();
+                    }
+                  }}
+                >
+                  Reload Users
+                </Button>
+              </div>
+            </div>
+            <DataTable
+              columns={userColumns}
+              data={companyUsers}
+              rowKey={(u) => u.uid}
+              loading={loadingUsers}
+              emptyTitle="No user accounts found"
+              emptyDescription="Verified users who sign in to PeopleNest will appear here."
+            />
           </div>
-          <DataTable
-            columns={userColumns}
-            data={companyUsers}
-            rowKey={(u) => u.uid}
-            loading={loadingUsers}
-            emptyTitle="No user accounts found"
-            emptyDescription="Verified users who sign in to PeopleNest will appear here."
-          />
+
+          {isHRAdmin && (
+            <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Pre-Approved Emails (Supabase)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    When someone signs in with Google using a matching email below, their assigned role, linked employee record, and Attendance / Face Clock-In permissions unlock automatically.
+                  </p>
+                </div>
+              </div>
+              {preapprovedNotice && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/80 dark:border-amber-900/60 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+                  {preapprovedNotice}
+                </div>
+              )}
+              <DataTable
+                columns={preapprovedColumns}
+                data={preapprovedUsers}
+                rowKey={(p) => p.id}
+                loading={loadingPreapproved}
+                emptyTitle="No pre-approved emails yet"
+                emptyDescription="Click '+ Add User / Pre-Approve Email' above to invite staff and pre-assign their role and employee profile."
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -1535,6 +1821,170 @@ export function SettingsView({
         onConfirm={() => void handleConfirmWorkspaceReset()}
         onCancel={() => setResetConfirmStep(0)}
       />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeletePreapproved)}
+        variant="danger"
+        title="Remove Pre-Approved Email?"
+        description={
+          pendingDeletePreapproved
+            ? `Remove ${pendingDeletePreapproved.email} from the Supabase pre-approved list? Future sign-ins with this email will no longer automatically receive ${pendingDeletePreapproved.assigned_role}.`
+            : ''
+        }
+        confirmLabel="Remove"
+        onConfirm={() => void handleConfirmDeletePreapproved()}
+        onCancel={() => setPendingDeletePreapproved(null)}
+      />
+
+      {preapproveModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="preapprove-modal-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy-50 text-navy-700 dark:bg-navy-900/50 dark:text-blue-300">
+                  <UserPlus className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3
+                    id="preapprove-modal-title"
+                    className="text-sm font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    {editingPreapproved ? 'Edit Pre-Approved Email' : 'Add User / Pre-Approve Email'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Stored in Supabase & applied automatically on Google sign-in
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setPreapproveModalOpen(false)}
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePreapprovedUser} className="space-y-4 p-5">
+              <div>
+                <label
+                  htmlFor="preapprove-email"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Email Address <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  id="preapprove-email"
+                  type="email"
+                  required
+                  disabled={Boolean(editingPreapproved)}
+                  value={preapproveEmail}
+                  onChange={(e) => setPreapproveEmail(e.target.value)}
+                  placeholder="employee@company.com"
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 focus:border-navy-600 focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="preapprove-role"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Assigned Role
+                </label>
+                <select
+                  id="preapprove-role"
+                  value={preapproveRole}
+                  onChange={(e) => setPreapproveRole(e.target.value as UserRole)}
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs font-medium text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  <option value={UserRole.SUPER_ADMIN}>SUPER_ADMIN</option>
+                  <option value={UserRole.HR_ADMIN}>HR_ADMIN</option>
+                  <option value={UserRole.MANAGER}>MANAGER</option>
+                  <option value={UserRole.EMPLOYEE}>EMPLOYEE</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="preapprove-employee"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Linked Employee
+                </label>
+                <select
+                  id="preapprove-employee"
+                  value={preapproveEmpId}
+                  onChange={(e) => setPreapproveEmpId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  <option value="">Not linked yet (link later)</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeCode}) — {emp.departmentName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="preapprove-status"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Status
+                </label>
+                <select
+                  id="preapprove-status"
+                  value={preapproveStatus}
+                  onChange={(e) => setPreapproveStatus(e.target.value as 'active' | 'invited')}
+                  className="h-9 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  <option value="invited">Invited</option>
+                  <option value="active">Active</option>
+                </select>
+              </div>
+
+              {preapproveError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 dark:border-rose-900/60 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                  {preapproveError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={savingPreapprove}
+                  onClick={() => setPreapproveModalOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={savingPreapprove}
+                  leftIcon={<Save className="h-3.5 w-3.5" />}
+                >
+                  {savingPreapprove
+                    ? 'Saving...'
+                    : editingPreapproved
+                    ? 'Update Access'
+                    : 'Save & Pre-Approve'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

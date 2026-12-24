@@ -203,3 +203,134 @@ export async function triggerSelfieCleanup(companyId: string): Promise<{
   };
 }
 
+export interface SupabasePreapprovedUser {
+  id: string;
+  company_id: string;
+  email: string;
+  assigned_role: 'SUPER_ADMIN' | 'HR_ADMIN' | 'MANAGER' | 'EMPLOYEE';
+  linked_employee_id: string | null;
+  linked_employee_code: string | null;
+  linked_employee_name: string | null;
+  linked_department_name: string | null;
+  status: 'active' | 'invited';
+  claimed_uid: string | null;
+  claimed_at: string | null;
+  created_by_uid: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavePreapprovedUserInput {
+  companyId: string;
+  email: string;
+  assignedRole: 'SUPER_ADMIN' | 'HR_ADMIN' | 'MANAGER' | 'EMPLOYEE';
+  linkedEmployeeId?: string | null;
+  linkedEmployeeCode?: string | null;
+  linkedEmployeeName?: string | null;
+  linkedDepartmentName?: string | null;
+  status: 'active' | 'invited';
+}
+
+export async function fetchPreapprovedUsers(companyId: string): Promise<{
+  users: SupabasePreapprovedUser[];
+  tableMissing?: boolean;
+  message?: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/users/preapproved?companyId=${encodeURIComponent(companyId)}`, {
+    headers,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    users?: SupabasePreapprovedUser[];
+    code?: string;
+    error?: string;
+  };
+  if (res.status === 422 && data.code === 'TABLE_MISSING') {
+    return { users: [], tableMissing: true, message: data.error };
+  }
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to load pre-approved emails (${res.status}).`);
+  }
+  return { users: data.users ?? [] };
+}
+
+export async function savePreapprovedUser(
+  input: SavePreapprovedUserInput
+): Promise<{ user: SupabasePreapprovedUser; updated: boolean }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/users/preapproved', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    user?: SupabasePreapprovedUser;
+    updated?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || `Failed to save pre-approved user (${res.status}).`);
+  }
+  return { user: data.user, updated: Boolean(data.updated) };
+}
+
+export async function updatePreapprovedUser(
+  id: string,
+  updates: Partial<SavePreapprovedUserInput> & { companyId: string }
+): Promise<SupabasePreapprovedUser> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/users/preapproved/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(updates),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    user?: SupabasePreapprovedUser;
+    error?: string;
+  };
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || `Failed to update pre-approved user (${res.status}).`);
+  }
+  return data.user;
+}
+
+export async function deletePreapprovedUser(id: string, companyId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(
+    `/api/users/preapproved/${encodeURIComponent(id)}?companyId=${encodeURIComponent(companyId)}`,
+    {
+      method: 'DELETE',
+      headers,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to delete pre-approved user (${res.status}).`);
+  }
+}
+
+export async function claimPreapprovedAccess(): Promise<{
+  matched: boolean;
+  entry: SupabasePreapprovedUser | null;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/auth/claim-preapproved', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    return { matched: false, entry: null };
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    matched?: boolean;
+    entry?: SupabasePreapprovedUser | null;
+  };
+  return {
+    matched: Boolean(data.matched),
+    entry: data.entry ?? null,
+  };
+}
+
+

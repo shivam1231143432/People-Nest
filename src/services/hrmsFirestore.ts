@@ -1,6 +1,7 @@
 import { User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   DocumentReference,
   getDoc,
@@ -18,6 +19,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { CompanyFormValues, CompanySettingsFormValues, PrivateContactFormValues } from '../lib/validation';
 import { UserRole } from '../types/hrms';
+import { claimPreapprovedAccess } from './supabaseSync';
 
 export const DEFAULT_COMPANY_ID = 'peoplenest-hq';
 export const DEFAULT_SETTINGS_ID = 'default';
@@ -167,12 +169,102 @@ export const DEFAULT_ROLE_SEED: Record<
   },
 };
 
+export interface FirestorePreapprovedAccess {
+  email: string;
+  companyId: string;
+  companyOwnerUid: string;
+  assignedRole: UserRole;
+  linkedEmployeeId?: string;
+  linkedEmployeeName?: string;
+  department?: string;
+  status: 'active' | 'invited';
+  updatedBy: string;
+  updatedAt?: Timestamp;
+}
+
+const DEFAULT_ROLE_TITLE_MAP: Record<UserRole, string> = {
+  [UserRole.SUPER_ADMIN]: 'Super Administrator',
+  [UserRole.HR_ADMIN]: 'HR Administrator',
+  [UserRole.MANAGER]: 'Manager',
+  [UserRole.EMPLOYEE]: 'Team Member',
+};
+
+export async function upsertPreapprovedAccessMirror(params: {
+  email: string;
+  companyId: string;
+  companyOwnerUid: string;
+  assignedRole: UserRole;
+  linkedEmployeeId?: string | null;
+  linkedEmployeeName?: string | null;
+  department?: string | null;
+  status: 'active' | 'invited';
+  actorUid: string;
+}): Promise<void> {
+  const emailLower = params.email.trim().toLowerCase();
+  const path = `preapproved_access/${emailLower}`;
+  const payload: Record<string, unknown> = {
+    email: emailLower,
+    companyId: params.companyId,
+    companyOwnerUid: params.companyOwnerUid,
+    assignedRole: params.assignedRole,
+    status: params.status,
+    updatedBy: params.actorUid,
+    updatedAt: serverTimestamp(),
+  };
+  if (params.linkedEmployeeId) {
+    payload.linkedEmployeeId = params.linkedEmployeeId.slice(0, 128);
+  }
+  if (params.linkedEmployeeName) {
+    payload.linkedEmployeeName = params.linkedEmployeeName.slice(0, 120);
+  }
+  if (params.department) {
+    payload.department = params.department.slice(0, 80);
+  }
+  try {
+    await setDoc(doc(db, 'preapproved_access', emailLower), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePreapprovedAccessMirror(email: string): Promise<void> {
+  const emailLower = email.trim().toLowerCase();
+  if (!emailLower) return;
+  try {
+    await deleteDoc(doc(db, 'preapproved_access', emailLower));
+  } catch {
+    // Non-fatal if mirror doc was already removed or absent
+  }
+}
+
+async function applyPreapprovedEmployeeLink(
+  user: User,
+  companyId: string,
+  linkedEmployeeId?: string
+): Promise<void> {
+  if (!linkedEmployeeId) return;
+  try {
+    const empRef = doc(db, 'companies', companyId, 'employees', linkedEmployeeId);
+    const empSnap = await getDoc(empRef);
+    if (!empSnap.exists()) return;
+    const empData = empSnap.data() as { linkedUid?: string };
+    if (!empData.linkedUid || empData.linkedUid === '') {
+      await updateDoc(empRef, {
+        linkedUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-blocking: role grant still succeeds even if employee was deleted or already linked
+  }
+}
+
 export async function bootstrapUserWorkspace(user: User): Promise<FirestoreUserProfile> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
+  const emailLower = (user.email ?? '').trim().toLowerCase();
   const isBootstrapOwner =
-    Boolean(user.emailVerified) &&
-    (user.email ?? '').toLowerCase() === BOOTSTRAP_OWNER_EMAIL.toLowerCase();
+    Boolean(user.emailVerified) && emailLower === BOOTSTRAP_OWNER_EMAIL.toLowerCase();
 
   let existingSnap;
   try {
@@ -181,25 +273,82 @@ export async function bootstrapUserWorkspace(user: User): Promise<FirestoreUserP
     handleFirestoreError(err, OperationType.GET, userPath);
   }
 
-  if (isBootstrapOwner) {
+  let preapprovedMirror: FirestorePreapprovedAccess | null = null;
+  if (!isBootstrapOwner && user.emailVerified && emailLower) {
+    // Step 1: Verify & claim pre-approved email in Supabase (authoritative store)
+    await claimPreapprovedAccess().catch(() => ({ matched: false, entry: null }));
+    // Step 2: Load the verified Firestore preapproved_access mirror enforced by security rules
+    try {
+      const preSnap = await getDoc(doc(db, 'preapproved_access', emailLower));
+      if (preSnap.exists()) {
+        preapprovedMirror = preSnap.data() as FirestorePreapprovedAccess;
+      }
+    } catch {
+      preapprovedMirror = null;
+    }
+  }
+
+  const shouldGrantSuperAdmin =
+    isBootstrapOwner || preapprovedMirror?.assignedRole === UserRole.SUPER_ADMIN;
+
+  if (shouldGrantSuperAdmin) {
     const adminRef = doc(db, 'admins', user.uid);
     try {
       const adminSnap = await getDoc(adminRef);
       if (!adminSnap.exists()) {
         await setDoc(adminRef, {
           uid: user.uid,
-          email: user.email ?? BOOTSTRAP_OWNER_EMAIL,
-          grantedBy: 'bootstrap',
+          email: isBootstrapOwner ? user.email ?? BOOTSTRAP_OWNER_EMAIL : emailLower,
+          grantedBy: isBootstrapOwner ? 'bootstrap' : 'preapproved',
           createdAt: serverTimestamp(),
         });
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${user.uid}`);
+      if (isBootstrapOwner) {
+        handleFirestoreError(err, OperationType.WRITE, `admins/${user.uid}`);
+      }
     }
   }
 
   if (existingSnap.exists()) {
     const existingData = existingSnap.data() as FirestoreUserProfile;
+    if (!isBootstrapOwner && preapprovedMirror) {
+      const targetDept = (preapprovedMirror.department || existingData.department || 'General').slice(0, 80);
+      const targetTitle = (
+        DEFAULT_ROLE_TITLE_MAP[preapprovedMirror.assignedRole] || existingData.jobTitle || 'Team Member'
+      ).slice(0, 80);
+      const needsUpgrade =
+        existingData.role !== preapprovedMirror.assignedRole ||
+        existingData.companyId !== preapprovedMirror.companyId ||
+        existingData.companyOwnerUid !== preapprovedMirror.companyOwnerUid ||
+        existingData.status !== 'active' ||
+        (preapprovedMirror.department && existingData.department !== targetDept);
+      if (needsUpgrade) {
+        try {
+          await updateDoc(userRef, {
+            role: preapprovedMirror.assignedRole,
+            companyId: preapprovedMirror.companyId,
+            companyOwnerUid: preapprovedMirror.companyOwnerUid,
+            department: targetDept,
+            jobTitle: targetTitle,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Keep existing profile if rules reject upgrade
+        }
+      }
+      await applyPreapprovedEmployeeLink(
+        user,
+        preapprovedMirror.companyId,
+        preapprovedMirror.linkedEmployeeId
+      );
+      const refreshedSnap = await getDoc(userRef);
+      return refreshedSnap.exists()
+        ? (refreshedSnap.data() as FirestoreUserProfile)
+        : existingData;
+    }
+
     if (isBootstrapOwner && existingData.role === UserRole.SUPER_ADMIN) {
       await ensureCompanyAndRolesSeeded(user, existingData.companyId);
     }
@@ -209,17 +358,30 @@ export async function bootstrapUserWorkspace(user: User): Promise<FirestoreUserP
   const displayName = (user.displayName || user.email?.split('@')[0] || 'PeopleNest User').slice(0, 120);
   const photoUrl = user.photoURL ? user.photoURL.slice(0, 512) : undefined;
 
-  const assignedRole = isBootstrapOwner ? UserRole.SUPER_ADMIN : UserRole.EMPLOYEE;
-  const assignedCompanyOwner = isBootstrapOwner ? user.uid : 'bootstrap-pending';
+  const assignedRole = isBootstrapOwner
+    ? UserRole.SUPER_ADMIN
+    : preapprovedMirror?.assignedRole ?? UserRole.EMPLOYEE;
+  const assignedCompanyId = isBootstrapOwner
+    ? DEFAULT_COMPANY_ID
+    : preapprovedMirror?.companyId ?? DEFAULT_COMPANY_ID;
+  const assignedCompanyOwner = isBootstrapOwner
+    ? user.uid
+    : preapprovedMirror?.companyOwnerUid ?? 'bootstrap-pending';
+  const assignedDepartment = isBootstrapOwner
+    ? 'Administration'
+    : (preapprovedMirror?.department || 'General').slice(0, 80);
+  const assignedJobTitle = isBootstrapOwner
+    ? 'Super Administrator'
+    : DEFAULT_ROLE_TITLE_MAP[assignedRole] || 'Team Member';
 
   const profilePayload: Record<string, unknown> = {
     uid: user.uid,
     displayName,
-    companyId: DEFAULT_COMPANY_ID,
+    companyId: assignedCompanyId,
     companyOwnerUid: assignedCompanyOwner,
     role: assignedRole,
-    department: isBootstrapOwner ? 'Administration' : 'General',
-    jobTitle: isBootstrapOwner ? 'Super Administrator' : 'Team Member',
+    department: assignedDepartment,
+    jobTitle: assignedJobTitle,
     status: 'active',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -246,6 +408,14 @@ export async function bootstrapUserWorkspace(user: User): Promise<FirestoreUserP
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/private/contact`);
+  }
+
+  if (!isBootstrapOwner && preapprovedMirror?.linkedEmployeeId) {
+    await applyPreapprovedEmployeeLink(
+      user,
+      assignedCompanyId,
+      preapprovedMirror.linkedEmployeeId
+    );
   }
 
   if (isBootstrapOwner) {

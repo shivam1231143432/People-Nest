@@ -217,6 +217,13 @@ export function AttendanceView({
     [userProfile, employees, departments]
   );
 
+  const canSelfClock =
+    Boolean(userProfile) &&
+    Boolean(selfIdentity) &&
+    (isHRAdminReal ||
+      (userProfile?.companyOwnerUid !== '' && userProfile?.companyOwnerUid !== 'bootstrap-pending') ||
+      employees.some((e) => e.linkedUid === userProfile?.uid));
+
   const activeClockTarget: TargetAttendanceEmployee | null = useMemo(() => {
     if (!userProfile) return null;
     if (canAuditAll && selectedTargetEmpId !== 'self') {
@@ -1310,7 +1317,7 @@ export function AttendanceView({
               </select>
             )}
 
-            {canAuditAll && !todaySession && (
+            {(canAuditAll || canSelfClock) && !todaySession && (
               <Button
                 variant="primary"
                 size="sm"
@@ -1322,7 +1329,7 @@ export function AttendanceView({
               </Button>
             )}
 
-            {canAuditAll && todaySession && !todaySession.clockOutTime && (
+            {(canAuditAll || canSelfClock) && todaySession && !todaySession.clockOutTime && (
               <>
                 {todaySession.status !== 'on_break' && todayBreakLogs.length < MAX_DAILY_BREAKS && (
                   <select
