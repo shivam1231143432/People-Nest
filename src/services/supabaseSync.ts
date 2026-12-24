@@ -1,4 +1,5 @@
 import { auth } from '../lib/firebase';
+import { uploadAttendanceSelfieDirect } from '../lib/supabaseClient';
 import type {
   FirestoreCompany,
 } from './hrmsFirestore';
@@ -147,36 +148,8 @@ export async function uploadAttendanceSelfie(params: {
   actionType: 'clock_in' | 'clock_out' | 'break_in' | 'break_out';
   selfieDataUrl: string;
 }): Promise<UploadedAttendanceSelfieResult | null> {
-  try {
-    const headers = await getAuthHeaders();
-    const res = await fetch('/api/attendance/upload-selfie', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-    });
-    if (res.status === 503) {
-      // Supabase Storage not configured on server; clock action proceeds gracefully.
-      return null;
-    }
-    const data = (await res.json().catch(() => ({}))) as Partial<UploadedAttendanceSelfieResult> & {
-      error?: string;
-    };
-    if (!res.ok || !data.selfieUrl) {
-      return null;
-    }
-    return {
-      selfieUrl: data.selfieUrl,
-      storagePath: String(data.storagePath || ''),
-      bucket: String(data.bucket || 'attendance-selfies'),
-      uploadedAtIso: String(data.uploadedAtIso || new Date().toISOString()),
-      expiresAtIso: String(
-        data.expiresAtIso || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-      ),
-      sizeKb: Number(data.sizeKb ?? 0),
-    };
-  } catch {
-    return null;
-  }
+  // Direct browser-to-Supabase Storage upload (works on static Netlify with zero /api/ calls)
+  return uploadAttendanceSelfieDirect(params);
 }
 
 export async function triggerSelfieCleanup(companyId: string): Promise<{

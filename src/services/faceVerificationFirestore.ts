@@ -10,10 +10,11 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { UserRole } from '../types/hrms';
 import { FirestoreUserProfile, writeAuditLog } from './hrmsFirestore';
 import { TargetAttendanceEmployee } from './timeAttendanceFirestore';
+import { verifySelfieClientSide } from '../utils/clientFaceVerification';
 
 export interface FirestoreFaceProfile {
   id: string;
@@ -162,39 +163,7 @@ export async function verifySelfieWithServer(params: {
   selfieDataUrl: string;
   referenceDataUrl?: string;
 }): Promise<VerifyFaceApiResponse> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('You must be signed in to verify facial identity.');
-  }
-  const idToken = await currentUser.getIdToken();
-
-  const res = await fetch('/api/attendance/verify-face', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(params),
-  });
-
-  const payload = (await res.json().catch(() => ({}))) as Partial<VerifyFaceApiResponse> & {
-    error?: string;
-  };
-
-  if (!res.ok) {
-    throw new Error(payload.error || `Facial verification request failed (${res.status}).`);
-  }
-
-  return {
-    verified: Boolean(payload.verified),
-    faceDetected: Boolean(payload.faceDetected),
-    singlePerson: Boolean(payload.singlePerson),
-    livenessOk: Boolean(payload.livenessOk),
-    confidence: Number(payload.confidence ?? 0),
-    reason: String(payload.reason || 'Verification completed.'),
-    verificationId: String(payload.verificationId || ''),
-    verifiedAtIso: String(payload.verifiedAtIso || new Date().toISOString()),
-  };
+  return verifySelfieClientSide(params);
 }
 
 export async function saveEmployeeFaceProfile(params: {

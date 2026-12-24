@@ -34,6 +34,10 @@ import {
 } from './hrmsFirestore';
 import { FirestoreDepartment, FirestoreEmployee } from './workforceFirestore';
 import type { VerifiedAttendanceBiometricProof } from './faceVerificationFirestore';
+import {
+  updateAttendanceRecordDirect,
+  upsertAttendanceRecordDirect,
+} from '../lib/supabaseClient';
 
 export interface FirestoreShiftTemplate {
   id: string;
@@ -1130,6 +1134,44 @@ export async function clockInEmployee(params: {
       targetId: recordId,
       summary: `${params.target.fullName} clocked in at ${nowHHMM} (${workDate}) with facial verification (${confidence}%).`,
     });
+
+    // Save directly to Supabase public.pn_attendance_records from browser (Netlify-safe, no /api/ call)
+    void upsertAttendanceRecordDirect({
+      id: recordId,
+      companyId: params.companyId,
+      employeeId: params.target.id,
+      employeeCode: params.target.employeeCode,
+      employeeName: params.target.fullName,
+      departmentName: params.target.departmentName,
+      workDate,
+      clockInTime: nowHHMM,
+      clockOutTime: '',
+      breakDurationMinutes: 0,
+      totalWorkingMinutes: 0,
+      overtimeMinutes: 0,
+      lateMinutes,
+      status: lateMinutes > 0 ? 'late' : 'clocked_in',
+      selfieUrl: params.faceVerification.selfieUrl,
+      selfieStoragePath: params.faceVerification.selfieStoragePath,
+      selfieUploadedAt: params.faceVerification.selfieUploadedAt || verifiedAt,
+      payload: {
+        shiftName: params.schedule.shiftName,
+        clockInFaceVerified: true,
+        clockInFaceConfidence: confidence,
+        clockInFaceMethod: params.faceVerification.method,
+        clockInVerifiedAt: verifiedAt,
+        geofenceVerified: params.faceVerification.geofenceVerified ?? false,
+        distanceMeters: params.faceVerification.distanceMeters,
+        ...(params.faceVerification.selfieUrl
+          ? {
+              selfieUrl: params.faceVerification.selfieUrl,
+              selfieStoragePath: params.faceVerification.selfieStoragePath || '',
+              selfieUploadedAt: params.faceVerification.selfieUploadedAt || verifiedAt,
+              selfieExpiresAt: params.faceVerification.selfieExpiresAt || '',
+            }
+          : {}),
+      },
+    });
     return recordId;
   } catch (err) {
     if (err instanceof Error && err.message.includes('Overlapping sessions are blocked')) {
@@ -1248,6 +1290,10 @@ export async function startAttendanceBreak(
       targetCollection: 'attendance_records',
       targetId: record.id,
       summary: `${record.employeeName} started ${resolvedLabel} (#${nextIndex}) at ${nowHHMM} with facial verification (${confidence}%).`,
+    });
+
+    void updateAttendanceRecordDirect(record.id, {
+      status: 'on_break',
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1385,6 +1431,11 @@ export async function endAttendanceBreak(
       targetCollection: 'attendance_records',
       targetId: record.id,
       summary: `${record.employeeName} ended ${closedLabel} (${breakAdded}m, total ${nextBreakTotal}m) with facial verification (${confidence}%).`,
+    });
+
+    void updateAttendanceRecordDirect(record.id, {
+      breakDurationMinutes: nextBreakTotal,
+      status: record.lateMinutes > 0 ? 'late' : 'clocked_in',
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1527,6 +1578,50 @@ export async function clockOutEmployee(
           ? `, ${metrics.detectedOtMinutes}m OT pending admin approval`
           : ''
       }) with facial verification (${confidence}%).`,
+    });
+
+    void upsertAttendanceRecordDirect({
+      id: record.id,
+      companyId,
+      employeeId: record.employeeId,
+      employeeCode: record.employeeCode,
+      employeeName: record.employeeName,
+      departmentName: record.departmentName,
+      workDate: record.workDate,
+      clockInTime: record.clockInTime || '',
+      clockOutTime: nowHHMM,
+      breakDurationMinutes: breakTotal,
+      totalWorkingMinutes: metrics.totalWorkingMinutes,
+      overtimeMinutes: metrics.detectedOtMinutes,
+      lateMinutes: metrics.lateMinutes,
+      status: metrics.status,
+      selfieUrl: record.selfieUrl || undefined,
+      selfieStoragePath: record.selfieStoragePath || undefined,
+      selfieUploadedAt: record.selfieUploadedAt || undefined,
+      clockOutSelfieUrl: faceVerification.selfieUrl,
+      clockOutSelfieStoragePath: faceVerification.selfieStoragePath,
+      clockOutSelfieUploadedAt: faceVerification.selfieUrl
+        ? faceVerification.selfieUploadedAt || verifiedAt
+        : undefined,
+      payload: {
+        shiftName: record.shiftName,
+        clockInFaceVerified: record.clockInFaceVerified ?? true,
+        clockOutFaceVerified: true,
+        clockOutFaceConfidence: confidence,
+        clockOutFaceMethod: faceVerification.method,
+        clockOutVerifiedAt: verifiedAt,
+        geofenceVerified: faceVerification.geofenceVerified ?? false,
+        distanceMeters: faceVerification.distanceMeters,
+        ...(record.selfieUrl ? { selfieUrl: record.selfieUrl } : {}),
+        ...(faceVerification.selfieUrl
+          ? {
+              clockOutSelfieUrl: faceVerification.selfieUrl,
+              clockOutSelfieStoragePath: faceVerification.selfieStoragePath || '',
+              clockOutSelfieUploadedAt: faceVerification.selfieUploadedAt || verifiedAt,
+              clockOutSelfieExpiresAt: faceVerification.selfieExpiresAt || '',
+            }
+          : {}),
+      },
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);

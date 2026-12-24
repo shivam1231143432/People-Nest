@@ -21,8 +21,8 @@ import {
   FirestoreFaceProfile,
   saveEmployeeFaceProfile,
   VerifiedAttendanceBiometricProof,
-  verifySelfieWithServer,
 } from '../../services/faceVerificationFirestore';
+import { verifySelfieClientSide } from '../../utils/clientFaceVerification';
 import {
   FirestoreAttendanceRecord,
   getCurrentHHMM,
@@ -482,7 +482,7 @@ export function FaceVerificationModal({
     );
 
     try {
-      const apiResult = await verifySelfieWithServer({
+      const apiResult = await verifySelfieClientSide({
         mode: isEnrollmentFlow ? 'enroll' : 'verify',
         actionType,
         employeeName: target.fullName,
@@ -656,7 +656,7 @@ export function FaceVerificationModal({
       setOutOfZoneCapturedAt(capturedIso);
 
       try {
-        const apiResult = await verifySelfieWithServer({
+        const apiResult = await verifySelfieClientSide({
           mode: hasActiveEnrolledReference ? 'verify' : 'enroll',
           actionType: 'clock_out',
           employeeName: target.fullName,

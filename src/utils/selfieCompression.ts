@@ -11,6 +11,22 @@ export function estimateDataUrlBytes(dataUrl: string): number {
   return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
 }
 
+export function dataUrlToBlob(dataUrl: string): Blob | null {
+  const match = dataUrl.trim().match(/^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  const mimeType = match[1].toLowerCase();
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Compresses a live webcam video frame via HTML5 canvas into a JPEG data URL
  * targeting the 100 KB - 200 KB range for Supabase Storage archival.
